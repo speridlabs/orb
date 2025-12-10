@@ -57,16 +57,20 @@ def distance2pointcloud(
     save_distance: bool = False
 ):
     if distance.ndim >= 3: distance = distance.squeeze()
+
     if save_distance and save_path is not None:
         save_path_dis = save_path.replace('3dpc', 'depth').replace('.ply', '.npy')
         save_dir_dis = os.path.dirname(save_path_dis)
         if not os.path.exists(save_dir_dis): os.makedirs(save_dir_dis, exist_ok=True)
         np.save(save_path_dis, distance)
+
     height, width = distance.shape[:2]
     points = distance[:, :, None] * sphere_uv2dirs(utils3d.numpy.image_uv(width=width, height=height))
+
     # Only save point cloud if save_path is provided
     if save_path is not None:
         save_3d_points(points, image, mask, save_path)
+
     if return_normal:
         normal, normal_mask = utils3d.numpy.points_to_normals(points, mask)
         normal = normal * np.array([-1, -1, 1])

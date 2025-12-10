@@ -20,13 +20,8 @@ from .predictor import (
     predict_pano_depth
 )
 
-# COLMAP export is optional (requires pycolmap)
-try:
-    from .export_colmap import export_to_colmap
-    _HAS_COLMAP_EXPORT = True
-except ImportError:
-    _HAS_COLMAP_EXPORT = False
-    export_to_colmap = None
+from .colmap import export_to_colmap
+
 
 __all__ = [
     # Legacy CLI API
@@ -40,7 +35,5 @@ __all__ = [
     # New simple API
     'OrbPredictor',
     'predict_pano_depth',
-
-    # COLMAP export (optional)
     'export_to_colmap',
 ]

@@ -18,7 +18,7 @@ Usage:
     distance = predict_pano_depth('panorama.png')
 
     # Save depth and normal maps
-    with OrbPredictor(device='cuda') as predictor:
+    with OrbPredictor() as predictor:
         results = predictor.predict_and_save(
             'panorama.png',
             output_dir='outputs',
@@ -43,6 +43,7 @@ from datetime import timedelta
 from typing import Union, Optional, Tuple, Dict
 
 from .model.spherevit import SphereViT
+
 from .utils.io import read_cv2_image, torch_transform, tensorize, read_mask
 from .utils.vis import colorize_distance
 from .utils.d2pc import distance2pointcloud
@@ -53,7 +54,6 @@ class OrbPredictor:
 
     def __init__(
         self,
-        device: Optional[str] = None,
         min_pixels: int = 580000,
         max_pixels: int = 620000,
         mixed_precision: str = "fp16",
@@ -64,8 +64,6 @@ class OrbPredictor:
         Initialize ORB panorama geometry predictor.
 
         Args:
-            device: Device to run on ('cuda', 'cpu', 'mps', 'cuda:0', etc.)
-                   If None, auto-detects best available device
             min_pixels: Minimum image pixels for processing (default: 580000)
             max_pixels: Maximum image pixels for processing (default: 620000)
             mixed_precision: Mixed precision mode ('fp16', 'bf16', 'no')
@@ -74,7 +72,6 @@ class OrbPredictor:
             verbose: Print initialization info
         """
         self.verbose = verbose
-        self.device = self._resolve_device(device)
         self.config = self._create_config(min_pixels, max_pixels, mixed_precision)
         self.accelerator = self._init_accelerator()
         self.model = self._load_model()
@@ -85,17 +82,6 @@ class OrbPredictor:
             device_name = self.accelerator.device
             print(f"ORB initialized on device: {device_name}")
             print(f"Model dtype: {self.config['spherevit']['dtype']}")
-
-    def _resolve_device(self, device: Optional[str] = None) -> str:
-        if device is not None:
-            return device
-
-        if torch.cuda.is_available():
-            return 'cuda'
-        elif torch.backends.mps.is_available():
-            return 'mps'
-        else:
-            return 'cpu'
 
     def _create_config(self, min_pixels: int, max_pixels: int, mixed_precision: str) -> Dict:
         return {
@@ -247,12 +233,11 @@ class OrbPredictor:
         image: Union[str, np.ndarray, Image.Image],
         mask: Optional[Union[str, np.ndarray]] = None,
         output_dir: str = "outputs",
-        save_pointcloud: bool = False,
         save_distance_npy: bool = True,
-        save_visualization: bool = False,
         save_normal_image: bool = True,
         save_depth_image: bool = True,
-        output_name: str = "result",
+        save_pointcloud: bool = False,
+        save_visualization: bool = False,
     ) -> Dict:
         """
         Predict and save results to disk.
@@ -266,7 +251,6 @@ class OrbPredictor:
             save_distance_npy: Save raw distance array as .npy (original model output)
             save_depth_image: Save depth as float32 TIFF (original scale, no quantization)
             save_normal_image: Save normal map as RGB PNG image
-            output_name: Base name for output files
 
         Returns:
             Dictionary containing:
@@ -303,7 +287,7 @@ class OrbPredictor:
         normal_image = None
 
         if save_pointcloud or save_normal_image:
-            pc_path = os.path.join(output_dir, f'{output_name}_pointcloud.ply') if save_pointcloud else None
+            pc_path = os.path.join(output_dir, f'pointcloud.ply') if save_pointcloud else None
 
             normal_image = distance2pointcloud(
                 distance,
@@ -320,7 +304,7 @@ class OrbPredictor:
                     print(f"Point cloud saved to: {pc_path}")
 
         if save_distance_npy:
-            npy_path = os.path.join(output_dir, f'{output_name}_distance.npy')
+            npy_path = os.path.join(output_dir, f'distance.npy')
             np.save(npy_path, distance)
             results['distance_npy_path'] = npy_path
 
@@ -328,7 +312,7 @@ class OrbPredictor:
                 print(f"Distance array saved to: {npy_path}")
 
         if save_visualization:
-            vis_path = os.path.join(output_dir, f'{output_name}_distance_vis.png')
+            vis_path = os.path.join(output_dir, f'distance_vis.png')
             distance_vis = colorize_distance(distance, mask_array)
             distance_vis.save(vis_path)
             results['visualization_path'] = vis_path
@@ -348,7 +332,7 @@ class OrbPredictor:
                 )
 
             assert normal_image is not None, "Normal image should be computed"
-            normal_path = os.path.join(output_dir, f'{output_name}_normal.png')
+            normal_path = os.path.join(output_dir, f'normal.png')
             # normal_image is already a PIL Image with uint8 values [0, 255]
             normal_image.save(normal_path)
             results['normal_image_path'] = normal_path
@@ -357,7 +341,7 @@ class OrbPredictor:
                 print(f"Normal map saved to: {normal_path}")
 
         if save_depth_image:
-            depth_path = os.path.join(output_dir, f'{output_name}_depth.tif')
+            depth_path = os.path.join(output_dir, f'depth.tif')
 
             # Save as float32 TIFF with original scale (no quantization loss)
             depth_pil = Image.fromarray(distance.astype(np.float32), mode='F')
