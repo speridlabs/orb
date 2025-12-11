@@ -46,19 +46,8 @@ See `orb/predictor.py` for more examples and API documentation.
 ## 🤝 Acknowledgement
 
 This implementation is impossible without the awesome contributions of [MoGe](https://wangrc.site/MoGePage/), [UniK3D](https://lpiccinelli-eth.github.io/pub/unik3d/), [Lotus](https://lotus3d.github.io/), [Marigold](https://marigoldmonodepth.github.io/), [DINOv2](https://github.com/facebookresearch/dinov2), [Accelerate](https://github.com/huggingface/accelerate), [Gradio](https://github.com/gradio-app/gradio), [HuggingFace Hub](https://github.com/huggingface/huggingface_hub), and [PyTorch](https://pytorch.org/) to the open-source community.
+Built upon the foundational work of the [DA-2](https://arxiv.org/abs/2509.26618).
 
 ---
 
-## 📚 Attribution
-
-**ORB is based on DA²: Depth Anything in Any Direction**
-
-**Original DA² Paper:**
-```bibtex
-@article{li2025depth,
-  title={DA $^{2}$: Depth Anything in Any Direction},
-  author={Li, Haodong and Zheng, Wangguangdong and He, Jing and Liu, Yuhao and Lin, Xin and Yang, Xin and Chen, Ying-Cong and Guo, Chunchao},
-  journal={arXiv preprint arXiv:2509.26618},
-  year={2025}
-}
-```
+Made with ❤️ by [Sperid Labs](https://github.com/speridlabs)
