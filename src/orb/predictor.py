@@ -224,7 +224,7 @@ class OrbPredictor:
 
         # Inference
         with autocast_ctx:
-            distance = self.model(torch_image).cpu().numpy()[0]
+            distance = self.model(torch_image).detach().cpu().numpy()[0]
 
         return distance
 
@@ -279,7 +279,7 @@ class OrbPredictor:
             autocast_ctx = torch.autocast(self.accelerator.device.type)
 
         with autocast_ctx:
-            distance = self.model(torch_image).cpu().numpy()[0]
+            distance = self.model(torch_image).detach().cpu().numpy()[0]
 
         os.makedirs(output_dir, exist_ok=True)
 
