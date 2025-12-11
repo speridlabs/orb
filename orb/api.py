@@ -268,7 +268,7 @@ class Orb(metaclass=ModelLifecycleMeta):
         getPoints = lambda: points if points is not None else distance_to_points(distance)
 
         results['distance'] = distance
-        if output_dir: np.save(distance, join("distance.npy"))
+        if output_dir: np.save(join("distance.npy"), distance)
 
         if visualization:
             vis_img = colorize_distance(distance, mask_array)
