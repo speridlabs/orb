@@ -1,24 +1,25 @@
 import cv2
+import shutil
 import pycolmap
 import numpy as np
 from PIL import Image
 from pathlib import Path
-from plyfile import PlyData 
 from typing import Union, Optional
 
 from .utils import _load_image_input, _load_mask_input, _load_normal_input
 from .utils import compute_camera_intrinsics, get_virtual_rotations, get_virtual_camera_rays, sample_panorama_perspective, compute_auto_image_size_from_pano
+from ..utils.distance import distance_to_points, points_to_ply
 
 
 def export_to_colmap(
     panorama_rgb: Union[str, Path, np.ndarray, Image.Image],
     panorama_depth: Union[str, Path, np.ndarray, Image.Image],
-    panorama_pointcloud: Union[str, Path, PlyData],
     output_dir: Union[str, Path],
     panorama_mask: Optional[Union[str, Path, np.ndarray]] = None,
     panorama_normal: Optional[Union[str, Path, np.ndarray, Image.Image]] = None,
     num_views: int = 12,
     fov_deg: float = 90.0,
+    verbose: bool = False,
 ) -> dict:
     """
     Export panorama predictions to COLMAP format with perspective views.
@@ -57,8 +58,8 @@ def export_to_colmap(
         raise ValueError("panorama_depth is required and cannot be None")
 
     output_dir = Path(output_dir)
+    if output_dir.exists(): shutil.rmtree(output_dir)
 
-    # Create output directories
     images_dir = output_dir / "images"
     depths_dir = output_dir / "depths"
     masks_dir = output_dir / "masks"
@@ -91,18 +92,36 @@ def export_to_colmap(
 
     image_size = (image_width, image_height)
 
-    ply_path = output_dir / "pointcloud.ply"
-    # TODO: solve this thing to copy
-    if(isinstance(panorama_pointcloud,str) or isinstance(panorama_pointcloud, Path)): Path(panorama_pointcloud)
-    else: panorama_pointcloud.write(ply_path)
+    if verbose:
+        print(f"")
+        print(f"Exporting to COLMAP:")
+        print(f"    - Exporting to : {output_dir}")
+        print(f"    - Panorama size: {pano_width}x{pano_height}")
+        print(f"    - FOV: {fov_deg:.1f}°")
+        print(f"    - Output size per Image (auto): {image_width}x{image_height}")
+
+    if verbose:
+        print(f"    - Generating point cloud from panorama...")
+
+    pointcloud_path = output_dir / "pointcloud.ply"
+    mask_for_pc = pano_mask if pano_mask is not None else np.ones(pano_depth.shape[:2], dtype=bool)
+
+    points = distance_to_points(pano_depth)
+    ply_data = points_to_ply(points, pano_rgb, mask_for_pc)
+    ply_data.write(str(pointcloud_path))
+
+    if verbose:
+        print(f"    - ✓ Saved point cloud to {pointcloud_path}")
 
     rotations = get_virtual_rotations(num_views=num_views)
     intrinsics = compute_camera_intrinsics(image_width=image_width, image_height=image_height, hfov_deg=fov_deg, vfov_deg=fov_deg)
 
-    camera = pycolmap.Camera(model="SIMPLE_PINHOLE", width=image_width, height=image_height, params=[intrinsics["fx"], intrinsics["cx"], intrinsics["cy"]])
-    rays_in_cam = get_virtual_camera_rays(camera)
     reconstruction = pycolmap.Reconstruction()
-    camera_id = reconstruction.add_camera(camera)
+    camera = pycolmap.Camera(model="SIMPLE_PINHOLE", camera_id=1 ,width=image_width, height=image_height, params=[intrinsics["fx"], intrinsics["cx"], intrinsics["cy"]])
+    reconstruction.add_camera(camera)
+
+    rays_in_cam = get_virtual_camera_rays(camera)
+    camera_id = camera.camera_id
 
     # --- Main loop: sample RGB/depth/mask/normal and add to reconstruction ---
     for view_idx, cam_from_pano_r in enumerate(rotations):
@@ -177,14 +196,16 @@ def export_to_colmap(
                     persp_normal_uint8 = persp_normal_array.astype(np.uint8)
             Image.fromarray(persp_normal_uint8).save(normal_path)
 
-        # --- Add image to reconstruction ---
-        translation = np.array([0.0, 0.0, 0.0])
 
+        rotation = pycolmap.Rotation3d(cam_from_pano_r.astype(np.float64))
+        translation = np.zeros(3, dtype=np.float64)
+        cam_from_world = pycolmap.Rigid3d(rotation, translation) # pyright: ignore
+        
         image = pycolmap.Image(
             name=image_name,
             camera_id=camera_id,
-            rotmat=cam_from_pano_r,
-            tvec=translation,
+            image_id=view_idx + 1,
+            cam_from_world=cam_from_world
         )
 
         reconstruction.add_image(image)

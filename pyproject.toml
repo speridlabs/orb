@@ -29,7 +29,7 @@ dependencies = [
     "trimesh==4.5.2",
     "transformers==4.46.3",
     "matplotlib==3.9.2",
-    "pycolmap==3.13.0"
+    "pycolmap==3.11.0"
 ]
 
 [tool.setuptools.package-dir]

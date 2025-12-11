@@ -85,6 +85,8 @@ class Orb(metaclass=ModelLifecycleMeta):
             device_name = self.accelerator.device
             print(f"ORB initialized on device: {device_name}")
             print(f"Model dtype: {self.config['spherevit']['dtype']}")
+            print(f"Image size range: {min_pixels} - {max_pixels} pixels")
+            print(f"Approx. panorama size range: {int(np.sqrt(min_pixels*2))} x {int(np.sqrt(min_pixels))} to {int(np.sqrt(max_pixels*2))} x {int(np.sqrt(max_pixels))}")
 
     def _create_config(self, min_pixels: int, max_pixels: int, mixed_precision: str) -> Dict:
         return {
@@ -145,6 +147,20 @@ class Orb(metaclass=ModelLifecycleMeta):
 
         return model
 
+    def _unload_impl(self) -> None:
+        """
+        Default unload: move model to CPU, drop references to model
+        and accelerator so CUDA memory can actually be freed.
+        """
+        if self.model is not None:
+            if self.model.module: self.model = self.model.module
+            if self.model.to: self.model.to("cpu")
+            del self.model
+
+        if self.accelerator is not None:
+            if self.accelerator.free_memory is not None: self.accelerator.free_memory()
+            del self.accelerator
+
     def _preprocess_image(
         self,
         image: Union[str, np.ndarray, Image.Image],
@@ -180,13 +196,17 @@ class Orb(metaclass=ModelLifecycleMeta):
         if not self._is_loaded: self.reload()
         if self.model is None: raise ValueError("Something bad happened in prediction")
 
+        if self.verbose:
+            print("Starting prediction...")
+
         torch_image, _, _ = self._preprocess_image(image, mask)
 
         autocast_ctx = torch.autocast(self.accelerator.device.type)
         if torch.backends.mps.is_available(): autocast_ctx = nullcontext()
+        with autocast_ctx: distance = self.model(torch_image).detach().cpu().numpy()[0]
 
-        with autocast_ctx:
-            distance = self.model(torch_image).detach().cpu().numpy()[0]
+        if self.verbose:
+            print("Prediction completed.")
 
         return distance
 
@@ -229,20 +249,24 @@ class Orb(metaclass=ModelLifecycleMeta):
         if not self._is_loaded: self.reload()
         if self.model is None: raise ValueError("Something bad happened in prediction")
 
+        if self.verbose:
+            print("Starting prediction...")
+
         results = {}
-        torch_image, cv2_image, mask_array = self._preprocess_image(image, mask)
+        results["output_paths"] = {}
 
         autocast_ctx = torch.autocast(self.accelerator.device.type)
         if torch.backends.mps.is_available(): autocast_ctx = nullcontext()
 
+        torch_image, cv2_image, mask_array = self._preprocess_image(image, mask)
         with autocast_ctx:
             distance = self.model(torch_image).detach().cpu().numpy()[0]
 
+        points = None
         if output_dir: os.makedirs(output_dir, exist_ok=True)
         join = lambda name: os.path.join(str(output_dir), name)
+        getPoints = lambda: points if points is not None else distance_to_points(distance)
 
-        points = None
-        results["output_paths"] = {}
         results['distance'] = distance
         if output_dir: np.save(distance, join("distance.npy"))
 
@@ -254,8 +278,7 @@ class Orb(metaclass=ModelLifecycleMeta):
                 results["output_paths"]["visualization"] = join("visualization.png")
 
         if normal_image:
-            points = points or distance_to_points(distance)
-            normal_img = points_to_normal(points, mask_array)
+            normal_img = points_to_normal(getPoints(), mask_array)
             results["normal_image"] = normal_img
             if output_dir: 
                 normal_img.save(join("normal.png"))
@@ -269,12 +292,14 @@ class Orb(metaclass=ModelLifecycleMeta):
                 results["output_paths"]["depth_image"] = join("depth.tif")
 
         if pointcloud:
-            points = points or distance_to_points(distance)
-            ply = points_to_ply(points, cv2_image, mask_array)
+            ply = points_to_ply(getPoints(), cv2_image, mask_array)
             results["pointcloud"] = ply
             if output_dir: 
                 ply.write(join("pointcloud.ply"))
                 results["output_paths"]["pointcloud"] = join("pointcloud.ply")
+
+        if self.verbose:
+            print("Prediction completed.")
 
         return results
 
@@ -291,4 +316,5 @@ def predict_pano_depth(image: Union[str, np.ndarray, Image.Image], mask: Optiona
         Distance map as numpy array (H, W)
     """
     with Orb() as predictor:
-        return predictor.predict(image, mask)
+        output = predictor.predict(image, mask)
+    return output # pyright: ignore

@@ -30,10 +30,10 @@ python app.py
 ORB provides a simple Python API for depth prediction:
 
 ```python
-from orb import OrbPredictor
+from orb import Orb
 
 # Context manager (automatic cleanup)
-with OrbPredictor() as predictor:
+with Orb() as predictor:
     distance = predictor.predict('panorama.png')
 
 # One-liner
