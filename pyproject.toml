@@ -32,5 +32,8 @@ dependencies = [
     "pycolmap==3.13.0"
 ]
 
+[tool.setuptools.package-dir]
+orb = "orb"
+
 [tool.setuptools.packages.find]
 where = ["."]

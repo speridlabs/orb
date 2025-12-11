@@ -1,9 +1,6 @@
-import torch
-from PIL import Image
-import numpy as np
 import matplotlib
-import cv2
-
+import numpy as np
+from PIL import Image
 
 def concatenate_images(*image_lists):
     max_width = 0

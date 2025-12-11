@@ -3,6 +3,7 @@ import pycolmap
 import numpy as np
 from PIL import Image
 from pathlib import Path
+from plyfile import PlyData 
 from typing import Union, Optional
 
 from .utils import _load_image_input, _load_mask_input, _load_normal_input
@@ -12,12 +13,12 @@ from .utils import compute_camera_intrinsics, get_virtual_rotations, get_virtual
 def export_to_colmap(
     panorama_rgb: Union[str, Path, np.ndarray, Image.Image],
     panorama_depth: Union[str, Path, np.ndarray, Image.Image],
+    panorama_pointcloud: Union[str, Path, PlyData],
     output_dir: Union[str, Path],
     panorama_mask: Optional[Union[str, Path, np.ndarray]] = None,
     panorama_normal: Optional[Union[str, Path, np.ndarray, Image.Image]] = None,
     num_views: int = 12,
     fov_deg: float = 90.0,
-    verbose: bool = True,
 ) -> dict:
     """
     Export panorama predictions to COLMAP format with perspective views.
@@ -27,7 +28,7 @@ def export_to_colmap(
         - depths/           - Depth maps for each image (TIFF float32)
         - masks/            - Masks for each image (if provided)
         - normals/          - Normal maps for each image (if provided)
-        - pointcloud.ply    - Point clouds can be generated with COLMAP
+        - pointcloud.ply    - Point cloud of the geometry of the scene
         - sparse/0/         - Camera poses and reconstruction
 
     Args:
@@ -73,9 +74,6 @@ def export_to_colmap(
     if panorama_normal is not None:
         normals_dir.mkdir(parents=True, exist_ok=True)
 
-    if verbose:
-        print(f"Exporting to COLMAP format: {output_dir}")
-
     pano_rgb = _load_image_input(panorama_rgb)
     pano_depth = _load_image_input(panorama_depth)
     pano_mask = _load_mask_input(panorama_mask) if panorama_mask is not None else None
@@ -93,41 +91,18 @@ def export_to_colmap(
 
     image_size = (image_width, image_height)
 
-    if verbose:
-        print(f"Panorama size: {pano_width}x{pano_height}")
-        print(f"FOV: {fov_deg:.1f}°")
-        print(f"Output size (auto): {image_width}x{image_height}")
+    ply_path = output_dir / "pointcloud.ply"
+    # TODO: solve this thing to copy
+    if(isinstance(panorama_pointcloud,str) or isinstance(panorama_pointcloud, Path)): Path(panorama_pointcloud)
+    else: panorama_pointcloud.write(ply_path)
 
     rotations = get_virtual_rotations(num_views=num_views)
+    intrinsics = compute_camera_intrinsics(image_width=image_width, image_height=image_height, hfov_deg=fov_deg, vfov_deg=fov_deg)
 
-    if verbose:
-        print(f"Generating {len(rotations)} perspective views in 3 levels...")
-
-    intrinsics = compute_camera_intrinsics(
-        image_width=image_width,
-        image_height=image_height,
-        hfov_deg=fov_deg,
-        vfov_deg=fov_deg,
-    )
-
-    camera = pycolmap.Camera(
-        model="SIMPLE_PINHOLE",
-        width=image_width,
-        height=image_height,
-        params=[intrinsics["fx"], intrinsics["cx"], intrinsics["cy"]],
-    )
-
+    camera = pycolmap.Camera(model="SIMPLE_PINHOLE", width=image_width, height=image_height, params=[intrinsics["fx"], intrinsics["cx"], intrinsics["cy"]])
     rays_in_cam = get_virtual_camera_rays(camera)
-
     reconstruction = pycolmap.Reconstruction()
     camera_id = reconstruction.add_camera(camera)
-
-    if verbose:
-        print(f"Camera model: {camera.model_name}")
-        print(
-            f"Intrinsics: f={intrinsics['fx']:.2f}, "
-            f"cx={intrinsics['cx']:.2f}, cy={intrinsics['cy']:.2f}"
-        )
 
     # --- Main loop: sample RGB/depth/mask/normal and add to reconstruction ---
     for view_idx, cam_from_pano_r in enumerate(rotations):
@@ -140,10 +115,8 @@ def export_to_colmap(
             interpolation=cv2.INTER_LINEAR,
         )
 
-        if pano_depth.ndim == 2:
-            depth_for_sampling = pano_depth[..., np.newaxis]
-        else:
-            depth_for_sampling = pano_depth
+        if pano_depth.ndim == 2: depth_for_sampling = pano_depth[..., np.newaxis]
+        else: depth_for_sampling = pano_depth
 
         persp_depth = sample_panorama_perspective(
             pano_image=depth_for_sampling,
@@ -153,8 +126,7 @@ def export_to_colmap(
             interpolation=cv2.INTER_LINEAR,
         )
 
-        if persp_depth.ndim == 3:
-            persp_depth = persp_depth[..., 0]
+        if persp_depth.ndim == 3: persp_depth = persp_depth[..., 0]
 
         persp_mask_array = None
         if pano_mask is not None:
@@ -180,7 +152,7 @@ def export_to_colmap(
                 interpolation=cv2.INTER_LINEAR,
             )
 
-        # --- Save outputs ----------------------------------------------------
+        # --- Save outputs ---
         image_name = f"{view_idx:03d}.png"
         image_path = images_dir / image_name
         Image.fromarray(persp_rgb).save(image_path)
@@ -205,7 +177,7 @@ def export_to_colmap(
                     persp_normal_uint8 = persp_normal_array.astype(np.uint8)
             Image.fromarray(persp_normal_uint8).save(normal_path)
 
-        # --- Add image to reconstruction ------------------------------------
+        # --- Add image to reconstruction ---
         translation = np.array([0.0, 0.0, 0.0])
 
         image = pycolmap.Image(
@@ -214,18 +186,10 @@ def export_to_colmap(
             rotmat=cam_from_pano_r,
             tvec=translation,
         )
+
         reconstruction.add_image(image)
 
-    reconstruction.write_binary(sparse_dir)
-
-    if verbose:
-        print(f"✓ Saved {num_views} images to {images_dir}")
-        print(f"✓ Saved {num_views} depth maps to {depths_dir}")
-        if pano_mask is not None:
-            print(f"✓ Saved {num_views} masks to {masks_dir}")
-        if pano_normal is not None:
-            print(f"✓ Saved {num_views} normal maps to {normals_dir}")
-        print(f"✓ Saved reconstruction to {sparse_dir}")
+    reconstruction.write_binary(str(sparse_dir))
 
     return {
         "output_dir": output_dir,

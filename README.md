@@ -1,14 +1,3 @@
----
-license: apache-2.0
-tags:
-  - depth-estimation
-  - panorama
-  - 360
-  - computer-vision
-  - pytorch
-library_name: pytorch
----
-
 # ORB: Omni-directional Reconstruction Backbone
 
 **ORB (Omni-directional Reconstruction Backbone)** is a 360° panorama depth estimation model that predicts dense, scale-invariant distance from a single panorama in an end-to-end manner, with remarkable geometric fidelity and strong zero-shot generalization.
@@ -26,9 +15,9 @@ cd ORB
 ```bash
 conda create -n orb python=3.12 -y
 conda activate orb
-pip install -e src
+pip install -e .
 ```
-> For macOS users: Please remove `xformers==0.0.28.post2` (line 16) from `src/pyproject.toml` before `pip install -e src`, as [xFormers does not support macOS](https://github.com/facebookresearch/xformers/issues/775#issuecomment-1611284979).
+> For macOS users: Please remove `xformers==0.0.28.post2` (line 16) from `pyproject.toml` before `pip install -e .`, as [xFormers does not support macOS](https://github.com/facebookresearch/xformers/issues/775#issuecomment-1611284979).
 
 ## 🤗 Gradio Demo
 Local demo:
@@ -52,7 +41,7 @@ from orb import predict_pano_depth
 distance = predict_pano_depth('panorama.png')
 ```
 
-See `src/orb/predictor.py` for more examples and API documentation.
+See `orb/predictor.py` for more examples and API documentation.
 
 ## 🤝 Acknowledgement
 
