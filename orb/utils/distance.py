@@ -4,17 +4,24 @@ from PIL import Image
 from plyfile import PlyData, PlyElement
 
 def distance_to_points(distance: np.ndarray) -> np.ndarray:
-    if distance.ndim >= 3: distance = distance.squeeze()
+    if distance.ndim == 3:
+        distance = distance[..., 0]
+    distance = distance.astype(np.float32)
 
-    height, width = distance.shape[:2]
+    H, W = distance.shape
+    u = (np.arange(W, dtype=np.float32) + 0.5) / W
+    v = (np.arange(H, dtype=np.float32) + 0.5) / H
+    uu, vv = np.meshgrid(u, v)
 
-    uv = utils3d.numpy.image_uv(width=width, height=height)
-    theta, phi = (1 - uv[..., 0]) * (2 * np.pi), uv[..., 1] * np.pi
-    directions = np.stack([np.sin(phi) * np.cos(theta), np.sin(phi) * np.sin(theta), np.cos(phi)], axis=-1)
+    yaw   = (uu - 0.5) * (2.0 * np.pi)   # -pi..pi
+    pitch = (vv - 0.5) * (np.pi)         # -pi/2..pi/2
 
-    points = distance[:, :, None] * directions
+    x = np.sin(yaw) * np.cos(pitch)
+    y = np.sin(pitch)
+    z = np.cos(yaw) * np.cos(pitch)
 
-    return points
+    dirs = np.stack([x, y, z], axis=-1)
+    return dirs * distance[..., None]
 
 def points_to_normal(points: np.ndarray, mask: np.ndarray) -> Image.Image:
 
@@ -39,24 +46,39 @@ def points_to_normal(points: np.ndarray, mask: np.ndarray) -> Image.Image:
     return Image.fromarray(normal_img)
 
 def points_to_ply(points: np.ndarray, colors: np.ndarray, mask: np.ndarray) -> PlyData:
-    points = points.reshape(-1, 3)
-    colors = colors.reshape(-1, 3)
-    mask = mask.reshape(-1, 1)
+    pts = points.reshape(-1, 3).astype(np.float32)
+    cols = colors.reshape(-1, 3)
+    m = mask.reshape(-1).astype(bool)
 
-    vertex_data = np.empty(mask.sum(), dtype=[
-        ('x', 'f4'),
-        ('y', 'f4'),
-        ('z', 'f4'),
-        ('red', 'u1'),
-        ('green', 'u1'),
-        ('blue', 'u1'),
-    ])
-    vertex_data['x'] = [a for i, a in enumerate(points[:, 0]) if mask[i]]
-    vertex_data['y'] = [a for i, a in enumerate(points[:, 1]) if mask[i]]
-    vertex_data['z'] = [a for i, a in enumerate(points[:, 2]) if mask[i]]
-    vertex_data['red'] = [a for i, a in enumerate(colors[:, 0]) if mask[i]]
-    vertex_data['green'] = [a for i, a in enumerate(colors[:, 1]) if mask[i]]
-    vertex_data['blue'] = [a for i, a in enumerate(colors[:, 2]) if mask[i]]
+    pts = pts[m]
+    cols = cols[m]
 
-    vertex_element = PlyElement.describe(vertex_data, 'vertex', comments=['vertices with color'])
-    return PlyData([vertex_element], text=True)
+    if cols.dtype != np.uint8: cols = np.clip(cols, 0, 255).astype(np.uint8)
+    n_verts = pts.shape[0]
+
+    vertex_data = np.empty(
+        n_verts,
+        dtype=[
+            ('x', 'f4'),
+            ('y', 'f4'),
+            ('z', 'f4'),
+            ('red',  'u1'),
+            ('green','u1'),
+            ('blue', 'u1'),
+        ],
+    )
+
+    vertex_data['x'] = pts[:, 0]
+    vertex_data['y'] = pts[:, 1]
+    vertex_data['z'] = pts[:, 2]
+    vertex_data['red']   = cols[:, 0]
+    vertex_data['green'] = cols[:, 1]
+    vertex_data['blue']  = cols[:, 2]
+
+    vertex_element = PlyElement.describe(
+        vertex_data,
+        'vertex',
+        comments=['vertices with color'],
+    )
+
+    return PlyData([vertex_element], text=False)

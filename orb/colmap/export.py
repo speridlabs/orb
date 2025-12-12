@@ -5,6 +5,8 @@ import numpy as np
 from PIL import Image
 from pathlib import Path
 from typing import Union, Optional
+from multiprocessing import cpu_count
+from concurrent.futures import ProcessPoolExecutor
 
 from .utils import _load_image_input, _load_mask_input, _load_normal_input
 from .utils import compute_camera_intrinsics, get_virtual_rotations, get_virtual_camera_rays, sample_panorama_perspective, compute_auto_image_size_from_pano
@@ -17,7 +19,7 @@ def export_to_colmap(
     output_dir: Union[str, Path],
     panorama_mask: Optional[Union[str, Path, np.ndarray]] = None,
     panorama_normal: Optional[Union[str, Path, np.ndarray, Image.Image]] = None,
-    num_views: int = 12,
+    num_views: int = 15,
     fov_deg: float = 90.0,
     verbose: bool = False,
 ) -> dict:
@@ -110,6 +112,8 @@ def export_to_colmap(
     ply_data = points_to_ply(points, pano_rgb, mask_for_pc)
     ply_data.write(str(pointcloud_path))
 
+    Image.fromarray(pano_rgb).save(output_dir / "panorama.png")
+
     if verbose:
         print(f"    - ✓ Saved point cloud to {pointcloud_path}")
 
@@ -123,84 +127,36 @@ def export_to_colmap(
     rays_in_cam = get_virtual_camera_rays(camera)
     camera_id = camera.camera_id
 
-    # --- Main loop: sample RGB/depth/mask/normal and add to reconstruction ---
-    for view_idx, cam_from_pano_r in enumerate(rotations):
+    camera_params = {
+        'width': image_width,
+        'height': image_height,
+        'params': [intrinsics["fx"], intrinsics["cx"], intrinsics["cy"]]
+    }
 
-        persp_rgb = sample_panorama_perspective(
-            pano_image=pano_rgb,
-            camera=camera,
-            cam_from_pano_r=cam_from_pano_r,
-            rays_in_cam=rays_in_cam,
-            interpolation=cv2.INTER_LINEAR,
-        )
+    output_paths = {
+        'images': images_dir,
+        'depths': depths_dir,
+        'masks': masks_dir,
+        'normals': normals_dir,
+    }
 
-        if pano_depth.ndim == 2: depth_for_sampling = pano_depth[..., np.newaxis]
-        else: depth_for_sampling = pano_depth
+    worker_args = [
+        (view_idx, cam_from_pano_r, pano_rgb, pano_depth, pano_mask, pano_normal,
+         camera_params, rays_in_cam, output_paths)
+        for view_idx, cam_from_pano_r in enumerate(rotations)
+    ]
 
-        persp_depth = sample_panorama_perspective(
-            pano_image=depth_for_sampling,
-            camera=camera,
-            cam_from_pano_r=cam_from_pano_r,
-            rays_in_cam=rays_in_cam,
-            interpolation=cv2.INTER_LINEAR,
-        )
+    if verbose:
+        print(f"    - Generating {num_views} perspective views in parallel...")
 
-        if persp_depth.ndim == 3: persp_depth = persp_depth[..., 0]
+    with ProcessPoolExecutor(max_workers=cpu_count()) as executor:
+        results = list(executor.map(_generate_single_view, worker_args))
 
-        persp_mask_array = None
-        if pano_mask is not None:
-            mask_for_sampling = pano_mask.astype(np.uint8)[..., np.newaxis]
-            persp_mask_array = sample_panorama_perspective(
-                pano_image=mask_for_sampling,
-                camera=camera,
-                cam_from_pano_r=cam_from_pano_r,
-                rays_in_cam=rays_in_cam,
-                interpolation=cv2.INTER_NEAREST,
-            )
-            if persp_mask_array.ndim == 3:
-                persp_mask_array = persp_mask_array[..., 0]
-            persp_mask_array = (persp_mask_array > 0).astype(np.uint8)
-
-        persp_normal_array = None
-        if pano_normal is not None:
-            persp_normal_array = sample_panorama_perspective(
-                pano_image=pano_normal,
-                camera=camera,
-                cam_from_pano_r=cam_from_pano_r,
-                rays_in_cam=rays_in_cam,
-                interpolation=cv2.INTER_LINEAR,
-            )
-
-        # --- Save outputs ---
-        image_name = f"{view_idx:03d}.png"
-        image_path = images_dir / image_name
-        Image.fromarray(persp_rgb).save(image_path)
-
-        depth_path = depths_dir / f"{view_idx:03d}.tiff"
-        Image.fromarray(persp_depth.astype(np.float32)).save(depth_path)
-
-        if persp_mask_array is not None:
-            mask_path = masks_dir / f"{view_idx:03d}.png"
-            Image.fromarray(persp_mask_array * 255).save(mask_path)
-
-        if persp_normal_array is not None:
-            normal_path = normals_dir / f"{view_idx:03d}.png"
-            # Normal map is already in RGB format [0, 255] as uint8
-            # If it's already uint8, save directly; otherwise convert
-            if persp_normal_array.dtype == np.uint8:
-                persp_normal_uint8 = persp_normal_array
-            else:
-                if persp_normal_array.max() <= 1.0:
-                    persp_normal_uint8 = (persp_normal_array * 255).astype(np.uint8)
-                else:
-                    persp_normal_uint8 = persp_normal_array.astype(np.uint8)
-            Image.fromarray(persp_normal_uint8).save(normal_path)
-
-
+    for view_idx, cam_from_pano_r, image_name in results:
         rotation = pycolmap.Rotation3d(cam_from_pano_r.astype(np.float64))
         translation = np.zeros(3, dtype=np.float64)
-        cam_from_world = pycolmap.Rigid3d(rotation, translation) # pyright: ignore
-        
+        cam_from_world = pycolmap.Rigid3d(rotation, translation)  # pyright: ignore
+
         image = pycolmap.Image(
             name=image_name,
             camera_id=camera_id,
@@ -209,6 +165,28 @@ def export_to_colmap(
         )
 
         reconstruction.add_image(image)
+
+    if verbose:
+        print(f"    - ✓ Generated all {num_views} views")
+
+    if verbose:
+        print(f"    - Adding 3D points to reconstruction...")
+
+    points_3d = points.reshape(-1, 3)
+    colors = pano_rgb.reshape(-1, 3)
+    mask_flat = mask_for_pc.reshape(-1)
+
+    num_points_added = 0
+    for i in range(len(points_3d)):
+        if mask_flat[i]:
+            xyz = points_3d[i].astype(np.float64).reshape(3, 1)
+            color = colors[i].astype(np.uint8).reshape(3, 1)
+            track = pycolmap.Track()
+            reconstruction.add_point3D(xyz=xyz, track=track, color=color)
+            num_points_added += 1
+
+    if verbose:
+        print(f"    - ✓ Added {num_points_added} 3D points to reconstruction")
 
     reconstruction.write_binary(str(sparse_dir))
 
@@ -220,3 +198,82 @@ def export_to_colmap(
         "intrinsics": intrinsics,
         "reconstruction": reconstruction,
     }
+
+def _generate_single_view(args):
+    """
+    Worker function to generate a single perspective view from panorama.
+
+    Args:
+        args: Tuple containing (view_idx, cam_from_pano_r, pano_rgb, pano_depth,
+              pano_mask, pano_normal, camera_params, rays_in_cam, output_paths)
+
+    Returns:
+        Tuple of (view_idx, cam_from_pano_r, image_name)
+    """
+    (view_idx, cam_from_pano_r, pano_rgb, pano_depth, pano_mask, pano_normal,
+     camera_params, rays_in_cam, output_paths) = args
+
+    camera = pycolmap.Camera(
+        model="SIMPLE_PINHOLE",
+        camera_id=1,
+        width=camera_params['width'],
+        height=camera_params['height'],
+        params=camera_params['params']
+    )
+
+    persp_rgb = sample_panorama_perspective(
+        pano_image=pano_rgb,
+        camera=camera,
+        cam_from_pano_r=cam_from_pano_r,
+        rays_in_cam=rays_in_cam,
+        interpolation=cv2.INTER_LINEAR,
+    )
+
+    depth_for_sampling = pano_depth[..., np.newaxis] if pano_depth.ndim == 2 else pano_depth
+    persp_depth = sample_panorama_perspective(
+        pano_image=depth_for_sampling,
+        camera=camera,
+        cam_from_pano_r=cam_from_pano_r,
+        rays_in_cam=rays_in_cam,
+        interpolation=cv2.INTER_LINEAR,
+    )
+    persp_depth = persp_depth[..., 0] if persp_depth.ndim == 3 else persp_depth
+
+    persp_mask_array = None
+    if pano_mask is not None:
+        mask_for_sampling = pano_mask.astype(np.uint8)[..., np.newaxis]
+        persp_mask_array = sample_panorama_perspective(
+            pano_image=mask_for_sampling,
+            camera=camera,
+            cam_from_pano_r=cam_from_pano_r,
+            rays_in_cam=rays_in_cam,
+            interpolation=cv2.INTER_NEAREST,
+        )
+        persp_mask_array = persp_mask_array[..., 0] if persp_mask_array.ndim == 3 else persp_mask_array
+        persp_mask_array = (persp_mask_array > 0).astype(np.uint8)
+
+    persp_normal_array = None
+    if pano_normal is not None:
+        persp_normal_array = sample_panorama_perspective(
+            pano_image=pano_normal,
+            camera=camera,
+            cam_from_pano_r=cam_from_pano_r,
+            rays_in_cam=rays_in_cam,
+            interpolation=cv2.INTER_LINEAR,
+        )
+
+    image_name = f"{view_idx:03d}.png"
+    Image.fromarray(persp_rgb).save(output_paths['images'] / image_name)
+    Image.fromarray(persp_depth.astype(np.float32)).save(output_paths['depths'] / f"{view_idx:03d}.tiff")
+
+    if persp_mask_array is not None:
+        Image.fromarray(persp_mask_array * 255).save(output_paths['masks'] / f"{view_idx:03d}.png")
+
+    if persp_normal_array is not None:
+        if persp_normal_array.dtype == np.uint8:
+            persp_normal_uint8 = persp_normal_array
+        else:
+            persp_normal_uint8 = (persp_normal_array * 255).astype(np.uint8) if persp_normal_array.max() <= 1.0 else persp_normal_array.astype(np.uint8)
+        Image.fromarray(persp_normal_uint8).save(output_paths['normals'] / f"{view_idx:03d}.png")
+
+    return (view_idx, cam_from_pano_r, image_name)

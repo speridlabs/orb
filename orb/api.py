@@ -215,7 +215,7 @@ class Orb(metaclass=ModelLifecycleMeta):
         image: Union[str, np.ndarray, Image.Image],
         mask: Optional[Union[str, np.ndarray]] = None,
         output_dir: Optional[str] = None,
-        pointcloud: bool = True,
+        pointcloud: bool = False,
         depth_image: bool = True,
         normal_image: bool = True,
         visualization: bool = False,
@@ -234,6 +234,7 @@ class Orb(metaclass=ModelLifecycleMeta):
 
         Returns:
             Dictionary containing:
+                - 'image': PIL Image of input
                 - 'distance': numpy array of predicted distances
                 - 'pointcloud': PlyData obj
                 - 'depth_image': Image.Image
@@ -268,6 +269,7 @@ class Orb(metaclass=ModelLifecycleMeta):
         getPoints = lambda: points if points is not None else distance_to_points(distance)
 
         results['distance'] = distance
+        results['image'] = Image.fromarray(cv2_image)
         if output_dir: np.save(join("distance.npy"), distance)
 
         if visualization:

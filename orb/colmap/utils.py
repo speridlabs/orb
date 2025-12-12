@@ -46,61 +46,52 @@ def compute_camera_intrinsics(
         "height": image_height,
     }
 
-
-def get_virtual_rotations(num_views: int) -> Sequence[np.ndarray]:
+def get_virtual_rotations(num_views: int):
     """
-    Generate camera rotations for dividing a panorama into perspective views.
-
-    Compatibility:
-        - num_views must be >= 6
-        - num_views must be a multiple of 3
-
-        For num_views = 3k (k >= 2), we assign:
-            top    = k - 1
-            center = k + 2
-            bottom = k - 1
-
-        So each level has at least 1 camera and the center has strictly more.
+    Generate 3D rays for each pixel in the virtual camera.
 
     Args:
-        num_views: Total number of perspective views to generate.
+        camera: pycolmap.Camera object.
 
     Returns:
-        List of 3x3 rotation matrices (camera-from-panorama).
-
-    Raises:
-        ValueError: If num_views is not compatible.
+        Array of shape (width * height, 3) with normalized ray directions.
     """
+
     if num_views < 6 or num_views % 3 != 0:
-        raise ValueError(
-            f"num_views={num_views} is not compatible. "
-            "It must be a multiple of 3 and >= 6 (3k, k >= 2)."
-        )
+        raise ValueError("num_views must be multiple of 3 and >= 6")
 
-    # Fixed pitch angles (degrees): bottom, center, top
-    pitches_deg = [-35.0, 0.0, 35.0]
+    pitches_deg = [-35.0, 0.0, 35.0]   # negative = up, positive = down (COLMAP y-down)
+    k = num_views // len(pitches_deg)
 
-    k = num_views // 3
-    counts = [k - 1, k + 2, k - 1]
-    assert sum(counts) == num_views, "Internal view distribution bug"
+    down_w = np.array([0.0, 1.0, 0.0], dtype=np.float64)  # world "down" (COLMAP camera y-down)
+    rots = []
 
-    cams_from_pano_r: List[np.ndarray] = []
+    def normalize(v):
+        return v / (np.linalg.norm(v) + 1e-9)
 
-    for pitch_deg, n_yaws in zip(pitches_deg, counts):
-        # Evenly spaced yaws around 360°
-        yaws = np.linspace(0.0, 360.0, n_yaws, endpoint=False)
+    for pitch_deg in pitches_deg:
+        pitch = np.deg2rad(pitch_deg)
+        for yaw_deg in np.linspace(0.0, 360.0, k, endpoint=False):
+            yaw = np.deg2rad(yaw_deg)
 
-        # Offset upper/lower levels for checkerboard pattern
-        yaw_offset = (360.0 / n_yaws / 2.0) if pitch_deg != 0.0 else 0.0
+            # forward direction in pano/world coords (matches your spherical_img_from_cam)
+            z_w = normalize(np.array([
+                np.sin(yaw) * np.cos(pitch),
+                np.sin(pitch),
+                np.cos(yaw) * np.cos(pitch),
+            ], dtype=np.float64))
 
-        for yaw_deg in yaws + yaw_offset:
-            # Camera looks in -Z direction initially; rotate to look at pano direction.
-            cam_from_pano_r = Rotation.from_euler(
-                "XY", [-pitch_deg, -yaw_deg], degrees=True
-            ).as_matrix()
-            cams_from_pano_r.append(cam_from_pano_r)
+            x_w = normalize(np.cross(down_w, z_w))
+            y_w = np.cross(z_w, x_w)
 
-    return cams_from_pano_r
+            # world->cam rotation (rows are cam axes expressed in world)
+            R_wc = np.stack([x_w, y_w, z_w], axis=0).astype(np.float32)
+
+            # sanity: center cam ray [0,0,1] -> world forward
+            # [0,0,1] @ R_wc == z_w
+            rots.append(R_wc)
+
+    return rots
 
 
 def get_virtual_camera_rays(camera: pycolmap.Camera) -> np.ndarray:
@@ -113,18 +104,13 @@ def get_virtual_camera_rays(camera: pycolmap.Camera) -> np.ndarray:
     Returns:
         Array of shape (width * height, 3) with normalized ray directions.
     """
-    size = (camera.width, camera.height)
-    x, y = np.indices(size).astype(np.float32)
-    xy = np.column_stack([x.ravel(), y.ravel()])
-
-    # Center of upper-left pixel is at (0.5, 0.5)
+    H, W = camera.height, camera.width
+    ys, xs = np.indices((H, W), dtype=np.float64)
+    xy = np.column_stack([xs.ravel(), ys.ravel()])  # x then y
     xy += 0.5
 
-    # Unproject to normalized camera coordinates
-    xy_norm = camera.cam_from_img(xy)
-
-    # Create 3D rays (x, y, 1) and normalize
-    rays = np.concatenate([xy_norm, np.ones_like(xy_norm[:, :1])], -1)
+    xy_norm = camera.cam_from_img(xy)  # type: ignore
+    rays = np.concatenate([xy_norm, np.ones_like(xy_norm[:, :1])], axis=-1)
     rays /= np.linalg.norm(rays, axis=-1, keepdims=True)
 
     return rays
@@ -183,32 +169,24 @@ def sample_panorama_perspective(
     Returns:
         Perspective image array.
     """
-    pano_height, pano_width = pano_image.shape[:2]
-    pano_size = (pano_width, pano_height)
+    pano_h, pano_w = pano_image.shape[:2]
+    pano_size = (pano_w, pano_h)
 
-    # Transform rays from camera to panorama coordinates
+    # With row-vectors: cam ray -> world ray uses R_wc
     rays_in_pano = rays_in_cam @ cam_from_pano_r
 
-    # Project to panorama UV coordinates
     xy_in_pano = spherical_img_from_cam(pano_size, rays_in_pano)
-    xy_in_pano = xy_in_pano.reshape(camera.width, camera.height, 2).astype(np.float32)
+    xy_in_pano = xy_in_pano.reshape(camera.height, camera.width, 2).astype(np.float32)
 
-    # OpenCV uses different pixel origin convention
     xy_in_pano -= 0.5
 
-    # Remap from panorama to perspective view
-    # Transpose to (height, width, 2) for cv2.remap
-    xy_in_pano = np.moveaxis(xy_in_pano, [0, 1, 2], [1, 0, 2])
-
-    image = cv2.remap(
+    return cv2.remap(
         pano_image,
         xy_in_pano[..., 0],
         xy_in_pano[..., 1],
         interpolation,
         borderMode=cv2.BORDER_WRAP,
     )
-
-    return image
 
 
 def compute_auto_image_size_from_pano(

@@ -1,4 +1,6 @@
 - Add device selection to inference
+- Model is not being unloaded from vram
+
 - Download of weights on install
 
 - Avoid the estimation of flying pixels
