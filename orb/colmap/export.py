@@ -22,6 +22,7 @@ def export_to_colmap(
     num_views: int = 15,
     fov_deg: float = 90.0,
     verbose: bool = False,
+    scene_scale: float = 1,
 ) -> dict:
     """
     Export panorama predictions to COLMAP format with perspective views.
@@ -85,6 +86,8 @@ def export_to_colmap(
     pano_height, pano_width = pano_rgb.shape[:2]
     if pano_width != pano_height * 2: raise ValueError("image is not a panorama")
     if pano_depth.shape[:2] != (pano_height, pano_width): raise ValueError(f"Depth shape does not match pano shape")
+
+    pano_depth *= scene_scale
 
     image_width, image_height = compute_auto_image_size_from_pano(
         pano_width=pano_width,

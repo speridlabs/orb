@@ -84,7 +84,7 @@ def get_virtual_rotations(num_views: int):
             x_w = normalize(np.cross(down_w, z_w))
             y_w = np.cross(z_w, x_w)
 
-            # world->cam rotation (rows are cam axes expressed in world)
+            # cam->world rotation (rows are cam axes expressed in world)
             R_wc = np.stack([x_w, y_w, z_w], axis=0).astype(np.float32)
 
             # sanity: center cam ray [0,0,1] -> world forward
