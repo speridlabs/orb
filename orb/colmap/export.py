@@ -1,4 +1,5 @@
 import cv2
+import math
 import shutil
 import pycolmap
 import numpy as np
@@ -23,17 +24,20 @@ def export_to_colmap(
     fov_deg: float = 90.0,
     verbose: bool = False,
     scene_scale: float = 1,
+    max_points: Optional[int] = None,
 ) -> dict:
     """
     Export panorama predictions to COLMAP format with perspective views.
 
     Creates a COLMAP-compatible dataset with:
-        - images/           - Perspective RGB images
-        - depths/           - Depth maps for each image (TIFF float32)
-        - masks/            - Masks for each image (if provided)
-        - normals/          - Normal maps for each image (if provided)
-        - pointcloud.ply    - Point cloud of the geometry of the scene
-        - sparse/0/         - Camera poses and reconstruction
+        - images/               - Perspective RGB images
+        - depths/               - Depth maps for each image (TIFF float32)
+        - masks/                - Masks for each image (if provided)
+        - normals/              - Normal maps for each image (if provided)
+        - sparse/0/             - Camera poses and reconstruction
+        - pointcloud.ply        - Point cloud of the geometry of the scene
+        - panorama.png          - Original panorama RGB image
+        - panorama_depth.tiff   - Original panorama depth map (float32 TIFF)
 
     Args:
         panorama_rgb: Input panorama RGB image (path, PIL Image, or numpy array).
@@ -44,6 +48,8 @@ def export_to_colmap(
         num_views: Total number of perspective views to generate (must be 3k, k >= 2).
         fov_deg: Field of view (both horizontal and vertical) in degrees.
         verbose: Print progress information.
+        scene_scale: Scale factor to apply to depth values.
+        max_points: Maximum number of points to include in pointcloud and COLMAP reconstruction. If None, all points are used.
 
     Returns:
         Dictionary with:
@@ -111,14 +117,46 @@ def export_to_colmap(
     pointcloud_path = output_dir / "pointcloud.ply"
     mask_for_pc = pano_mask if pano_mask is not None else np.ones(pano_depth.shape[:2], dtype=bool)
 
-    points = distance_to_points(pano_depth)
-    ply_data = points_to_ply(points, pano_rgb, mask_for_pc)
+    # Create downsampled versions for point cloud generation if max_points is specified
+    downsample_factor = _compute_downsample_factor(pano_height, pano_width, mask_for_pc, max_points)
+
+    if downsample_factor > 1.0:
+        # Downsample for point cloud only
+        new_w = int(pano_width / downsample_factor)
+        new_h = int(pano_height / downsample_factor)
+
+        pano_rgb_pc = cv2.resize(pano_rgb, (new_w, new_h), interpolation=cv2.INTER_AREA)
+        pano_depth_pc = cv2.resize(pano_depth, (new_w, new_h), interpolation=cv2.INTER_AREA)
+        mask_for_pc_ds = cv2.resize(mask_for_pc.astype(np.uint8), (new_w, new_h),
+                                      interpolation=cv2.INTER_NEAREST).astype(bool)
+
+        if verbose:
+            original_points = int(mask_for_pc.sum())
+            downsampled_points = int(mask_for_pc_ds.sum())
+            print(f"    - Downsampling point cloud: {original_points:,} -> {downsampled_points:,} points (factor: {downsample_factor:.2f}x)")
+
+        points = distance_to_points(pano_depth_pc)
+        ply_data = points_to_ply(points, pano_rgb_pc, mask_for_pc_ds)
+
+        # Store for later use in reconstruction
+        rgb_for_reconstruction = pano_rgb_pc
+        mask_for_reconstruction = mask_for_pc_ds
+    else:
+        points = distance_to_points(pano_depth)
+        ply_data = points_to_ply(points, pano_rgb, mask_for_pc)
+
+        # Use full resolution for reconstruction
+        rgb_for_reconstruction = pano_rgb
+        mask_for_reconstruction = mask_for_pc
+
     ply_data.write(str(pointcloud_path))
 
     Image.fromarray(pano_rgb).save(output_dir / "panorama.png")
+    Image.fromarray(pano_depth.astype(np.float32)).save(output_dir / "panorama_depth.tiff")
 
     if verbose:
         print(f"    - ✓ Saved point cloud to {pointcloud_path}")
+        print(f"    - ✓ Saved panorama RGB and depth")
 
     rotations = get_virtual_rotations(num_views=num_views)
     intrinsics = compute_camera_intrinsics(image_width=image_width, image_height=image_height, hfov_deg=fov_deg, vfov_deg=fov_deg)
@@ -176,8 +214,8 @@ def export_to_colmap(
         print(f"    - Adding 3D points to reconstruction...")
 
     points_3d = points.reshape(-1, 3)
-    colors = pano_rgb.reshape(-1, 3)
-    mask_flat = mask_for_pc.reshape(-1)
+    colors = rgb_for_reconstruction.reshape(-1, 3)
+    mask_flat = mask_for_reconstruction.reshape(-1)
 
     num_points_added = 0
     for i in range(len(points_3d)):
@@ -280,3 +318,42 @@ def _generate_single_view(args):
         Image.fromarray(persp_normal_uint8).save(output_paths['normals'] / f"{view_idx:03d}.png")
 
     return (view_idx, cam_from_pano_r, image_name)
+
+
+def _compute_downsample_factor(
+    pano_height: int,
+    pano_width: int,
+    mask: Optional[np.ndarray],
+    max_points: Optional[int]
+) -> float:
+    """
+    Compute the downsample factor needed to achieve approximately max_points.
+
+    The panorama is downsampled by this factor to limit the number of points
+    while preserving the relative density (closer objects have more points).
+
+    Args:
+        pano_height: Height of the panorama.
+        pano_width: Width of the panorama.
+        mask: Optional boolean mask of valid pixels.
+        max_points: Maximum number of points desired. If None, returns 1.0.
+
+    Returns:
+        Downsample factor >= 1.0. A value of 1.0 means no downsampling.
+    """
+    if max_points is None:
+        return 1.0
+
+    # Count valid points
+    if mask is not None:
+        num_valid_points = int(mask.sum())
+    else:
+        num_valid_points = pano_height * pano_width
+
+    if num_valid_points <= max_points:
+        return 1.0  # No downsampling needed
+
+    # f² = N / M  →  f = sqrt(N / M)
+    factor = math.sqrt(num_valid_points / max_points)
+
+    return factor

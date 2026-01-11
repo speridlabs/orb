@@ -12,20 +12,20 @@ import time
 from orb import Orb, export_to_colmap
 
 def main():
-    if len(sys.argv) < 4:
-        print("Usage: python example.py <input_image> <output_path> <mode>")
-        print("  mode: 'colmap' or 'normal'")
+    if len(sys.argv) < 3:
+        print("Usage: python example.py <input_image> <output_path> <scale>")
         sys.exit(1)
 
     input_path = sys.argv[1]
     output_dir = sys.argv[2]
-    mode = sys.argv[3]
+    mode = "colmap"
+    scale = float(sys.argv[3]) if len(sys.argv) > 3 else 1.0
 
     if mode not in ["colmap", "normal"]:
         print("Error: mode must be 'colmap' or 'normal'")
         sys.exit(1)
 
-    model = Orb(verbose=True)
+    model = Orb(verbose=False)
 
     if mode == "colmap":
         pano_predictions = model.predict_multiple(input_path)
@@ -38,8 +38,10 @@ def main():
         start_time = time.time()
         export_to_colmap(
             verbose=True,
-            output_dir=output_dir,
+            scene_scale=scale,
+            max_points=3_000_000,
             panorama_rgb=pano_rgb,
+            output_dir=output_dir,
             panorama_depth=pano_depth,
             panorama_normal=pano_normal,
         )

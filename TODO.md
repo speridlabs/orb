@@ -1,4 +1,8 @@
 - Add device selection to inference
+
+- Compression of colmap export
+- Points in pointcloud or in colmap?
+
 - Model is not being unloaded from vram
 
 - Download of weights on install
