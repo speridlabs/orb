@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -9,11 +9,13 @@ description = "ORB: Omni-directional Reconstruction Backbone - 360° panorama de
 authors = [
   { name="Speridlbas", email="contact@speridlabs.com" }
 ]
+requires-python = ">=3.11"
+
 dependencies = [
-    "torch==2.5.0",
-    "torchvision==0.20.0",
-    "torchaudio==2.5.0",
-    "xformers==0.0.28.post2",
+    "torch>=2.9.0",
+    "torchvision>=0.23.0",
+    "torchaudio>=2.9.0",
+    "xformers>=0.0.30",
     "diffusers==0.32.0",
     "tensorboard==2.18.0",
     "utils3d @ git+https://github.com/EasternJournalist/utils3d.git@3913c65d81e05e47b9f367250cf8c0f7462a0900",
@@ -32,8 +34,24 @@ dependencies = [
     "pycolmap==3.11.0"
 ]
 
-[tool.setuptools.package-dir]
-orb = "orb"
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu130" }]
+torchvision = [{ index = "pytorch-cu130" }]
+torchaudio = [{ index = "pytorch-cu130" }]
+xformers = [{ index = "pytorch-cu130" }]
+
+[tool.uv]
+prerelease = "allow"
+config-settings = { "build_option" = "--compute_capabilities=120" }
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
+[tool.setuptools]
+package-dir = { orb = "orb" }
 
 [tool.setuptools.packages.find]
 where = ["."]
