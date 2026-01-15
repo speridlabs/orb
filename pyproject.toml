@@ -18,7 +18,7 @@ dependencies = [
     "torchaudio>=2.9.0",
     "xformers>=0.0.30",
 
-    # Diffusion / HF stack (alineado con primordis)
+    # Diffusion / HF stack
     "diffusers>=0.34.0",
     "transformers>=4.51.0",
     "accelerate>=1.6.0",
