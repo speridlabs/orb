@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,33 +7,59 @@ name = "orb"
 version = "0.1.0"
 description = "ORB: Omni-directional Reconstruction Backbone - 360° panorama depth estimation"
 authors = [
-  { name="Speridlbas", email="contact@speridlabs.com" }
+  { name = "Speridlabs", email = "contact@speridlabs.com" }
 ]
+requires-python = ">=3.11"
+
 dependencies = [
-    "torch==2.5.0",
-    "torchvision==0.20.0",
-    "torchaudio==2.5.0",
-    "xformers==0.0.28.post2",
-    "diffusers==0.32.0",
-    "tensorboard==2.18.0",
+    # Core
+    "torch>=2.9.0",
+    "torchvision>=0.23.0",
+    "torchaudio>=2.9.0",
+    "xformers>=0.0.30",
+
+    # Diffusion / HF stack
+    "diffusers>=0.34.0",
+    "transformers>=4.51.0",
+    "accelerate>=1.6.0",
+
+    # UI / logging
+    "tensorboard>=2.18.0",
+    "gradio>=5.49.0",
+    "gradio-client>=1.13.3",
+    "gradio-imageslider>=0.0.20",
+
+    # Utils
     "utils3d @ git+https://github.com/EasternJournalist/utils3d.git@3913c65d81e05e47b9f367250cf8c0f7462a0900",
-    "opencv-python==4.12.0.88",
-    "gradio==5.49.0",
-    "gradio-client==1.13.3",
-    "gradio-imageslider==0.0.20",
-    "accelerate==1.1.1",
-    "omegaconf==2.3.0",
-    "tabulate==0.9.0",
-    "einops==0.8.0",
-    "timm==1.0.15",
-    "trimesh==4.5.2",
-    "transformers==4.46.3",
-    "matplotlib==3.9.2",
+    "opencv-python>=4.11.0",
+    "omegaconf>=2.3.0",
+    "tabulate>=0.9.0",
+    "einops>=0.8.0",
+    "timm>=1.0.15",
+    "trimesh>=4.5.2",
+    "matplotlib>=3.9.0",
     "pycolmap==3.11.0"
 ]
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu130" }]
+torchvision = [{ index = "pytorch-cu130" }]
+torchaudio = [{ index = "pytorch-cu130" }]
+xformers = [{ index = "pytorch-cu130" }]
+
+[tool.uv]
+prerelease = "allow"
+config-settings = { "build_option" = "--compute_capabilities=120" }
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
+[tool.setuptools]
+packages = ["orb"]
 
 [tool.setuptools.package-dir]
 orb = "orb"
 
-[tool.setuptools.packages.find]
-where = ["."]
