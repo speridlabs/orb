@@ -1,10 +1,11 @@
 import cv2
-import pycolmap
 import numpy as np
 from PIL import Image
 from pathlib import Path
 from scipy.spatial.transform import Rotation
 from typing import Optional, Tuple, Sequence, List, Union
+
+from ._read_write_model import Camera
 
 
 def compute_camera_intrinsics(
@@ -48,13 +49,14 @@ def compute_camera_intrinsics(
 
 def get_virtual_rotations(num_views: int):
     """
-    Generate 3D rays for each pixel in the virtual camera.
+    Generate world-from-camera rotations for `num_views` virtual perspective
+    cameras evenly distributed around a panorama (3 pitch rings × N yaw steps).
 
     Args:
-        camera: pycolmap.Camera object.
+        num_views: Total number of virtual cameras (must be a multiple of 3 and >= 6).
 
     Returns:
-        Array of shape (width * height, 3) with normalized ray directions.
+        List of (3, 3) rotation matrices (world-from-camera, COLMAP y-down).
     """
 
     if num_views < 6 or num_views % 3 != 0:
@@ -94,22 +96,29 @@ def get_virtual_rotations(num_views: int):
     return rots
 
 
-def get_virtual_camera_rays(camera: pycolmap.Camera) -> np.ndarray:
+def get_virtual_camera_rays(camera: Camera) -> np.ndarray:
     """
     Generate 3D rays for each pixel in the virtual camera.
 
     Args:
-        camera: pycolmap.Camera object.
+        camera: SIMPLE_PINHOLE camera (params = [f, cx, cy]).
 
     Returns:
         Array of shape (width * height, 3) with normalized ray directions.
     """
+    if camera.model != "SIMPLE_PINHOLE":
+        raise NotImplementedError(
+            f"get_virtual_camera_rays only supports SIMPLE_PINHOLE, got {camera.model}"
+        )
+
     H, W = camera.height, camera.width
     ys, xs = np.indices((H, W), dtype=np.float64)
-    xy = np.column_stack([xs.ravel(), ys.ravel()])  # x then y
+    xy = np.column_stack([xs.ravel(), ys.ravel()])
     xy += 0.5
 
-    xy_norm = camera.cam_from_img(xy)  # type: ignore
+    f, cx, cy = float(camera.params[0]), float(camera.params[1]), float(camera.params[2])
+    xy_norm = np.column_stack([(xy[:, 0] - cx) / f, (xy[:, 1] - cy) / f])
+
     rays = np.concatenate([xy_norm, np.ones_like(xy_norm[:, :1])], axis=-1)
     rays /= np.linalg.norm(rays, axis=-1, keepdims=True)
 
@@ -151,7 +160,7 @@ def spherical_img_from_cam(
 
 def sample_panorama_perspective(
     pano_image: np.ndarray,
-    camera: pycolmap.Camera,
+    camera: Camera,
     cam_from_pano_r: np.ndarray,
     rays_in_cam: np.ndarray,
     interpolation: int = cv2.INTER_LINEAR,

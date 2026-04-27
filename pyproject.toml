@@ -5,32 +5,35 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "orb"
 version = "0.1.0"
-description = "ORB: Omni-directional Reconstruction Backbone - 360° panorama depth estimation"
-authors = [
-  { name = "Speridlabs", email = "contact@speridlabs.com" }
-]
-requires-python = ">=3.11"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+description = "Orb: 360 depth estimation and reconstruction"
+authors = [{ name = "Speridlabs", email = "contact@speridlabs.com" }]
+
+requires-python = ">=3.10,<3.15"
 
 dependencies = [
-    # Core
-    "torch>=2.9.0",
-    "torchvision>=0.23.0",
-    "torchaudio>=2.9.0",
+    # ---- Core ML ----
+    # No CUDA-specific index here. Consumers choose via --extra-index-url at
+    # install time (see README); uv dev gets cu130 via [tool.uv.sources] below.
+    "torch>=2.4.0",
+    "torchvision>=0.19.0",
+    "torchaudio>=2.4.0",
     "xformers>=0.0.30",
 
-    # Diffusion / HF stack
+    # ---- Diffusion / HF ----
     "diffusers>=0.34.0",
     "transformers>=4.51.0",
     "accelerate>=1.6.0",
+    "huggingface-hub>=0.24.0",
 
-    # UI / logging
-    "tensorboard>=2.18.0",
+    # ---- UI / logging ----
     "gradio>=5.49.0",
     "gradio-client>=1.13.3",
     "gradio-imageslider>=0.0.20",
+    "tensorboard>=2.18.0",
 
-    # Utils
-    "utils3d @ git+https://github.com/EasternJournalist/utils3d.git@3913c65d81e05e47b9f367250cf8c0f7462a0900",
+    # ---- Utilities ----
     "opencv-python>=4.11.0",
     "omegaconf>=2.3.0",
     "tabulate>=0.9.0",
@@ -38,28 +41,47 @@ dependencies = [
     "timm>=1.0.15",
     "trimesh>=4.5.2",
     "matplotlib>=3.9.0",
-    "pycolmap==3.11.0"
+    "plyfile>=1.0",
+    "scipy>=1.13",
+
+    # ---- utils3d ----
+    # No PyPI release, installed from git commit pin.
+    # Because of this direct-URL dep, orb is installed from a local clone
+    # (`pip install .` / `uv sync`) rather than from PyPI.
+    "utils3d @ git+https://github.com/EasternJournalist/utils3d.git@3913c65d81e05e47b9f367250cf8c0f7462a0900",
 ]
 
-[[tool.uv.index]]
-name = "pytorch-cu130"
-url = "https://download.pytorch.org/whl/cu130"
-explicit = true
+[project.urls]
+Homepage   = "https://github.com/speridlabs/orb"
+Repository = "https://github.com/speridlabs/orb"
+Issues     = "https://github.com/speridlabs/orb/issues"
 
-[tool.uv.sources]
-torch = [{ index = "pytorch-cu130" }]
-torchvision = [{ index = "pytorch-cu130" }]
-torchaudio = [{ index = "pytorch-cu130" }]
-xformers = [{ index = "pytorch-cu130" }]
+# ---- PEP 735 dev-only group. Invisible to pip; read only by uv/hatch/pdm. ----
+[dependency-groups]
+dev = [
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "pytest>=8",
+]
 
+# ---- uv-only sections. Pip silently ignores everything below. ----
 [tool.uv]
 prerelease = "allow"
-config-settings = { "build_option" = "--compute_capabilities=120" }
-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 
+# Dev default: cu130. To build against a different CUDA, change the URL below
+# to one of: .../cpu, .../cu121, .../cu124, .../cu128, .../cu130 and re-run
+# `uv sync`.
+[[tool.uv.index]]
+explicit = true
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+
+[tool.uv.sources]
+torch       = [{ index = "pytorch-cu130" }]
+torchvision = [{ index = "pytorch-cu130" }]
+torchaudio  = [{ index = "pytorch-cu130" }]
+xformers    = [{ index = "pytorch-cu130" }]
+
+# ---- setuptools packaging ----
 [tool.setuptools]
-packages = ["orb"]
-
-[tool.setuptools.package-dir]
-orb = "orb"
-
+packages = ["orb", "orb.model", "orb.model.dinov2", "orb.colmap", "orb.utils"]

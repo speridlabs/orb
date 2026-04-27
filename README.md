@@ -1,47 +1,82 @@
 # ORB: Omni-directional Reconstruction Backbone
 
-**ORB (Omni-directional Reconstruction Backbone)** is a 360° panorama depth estimation model that predicts dense, scale-invariant distance from a single panorama in an end-to-end manner, with remarkable geometric fidelity and strong zero-shot generalization.
+**ORB (Omni-directional Reconstruction Backbone)** is a depth estimation model that predicts dense, scale-invariant depth & reconstructs from a single input in an end-to-end manner, with remarkable geometric fidelity and strong zero-shot generalization.
 
-## 🛠️ Setup
-> This installation was tested on: Ubuntu 20.04 LTS, Python 3.12, CUDA 12.2, NVIDIA GeForce RTX 3090.
+## 🛠️ Installation
 
-1. Clone the repository:
+Clone the repository first:
+
 ```bash
-git clone https://github.com/speridlabs/ORB.git
-cd ORB
+git clone https://github.com/speridlabs/orb.git
+cd orb
 ```
 
-2. Install dependencies using conda:
-```bash
-conda create -n orb python=3.12 -y
-conda activate orb
-pip install -e .
-```
-> For macOS users: Please remove `xformers==0.0.28.post2` (line 16) from `pyproject.toml` before `pip install -e .`, as [xFormers does not support macOS](https://github.com/facebookresearch/xformers/issues/775#issuecomment-1611284979).
+Then pick **one** of the install methods below.
 
-## 🤗 Gradio Demo
-Local demo:
+### Option B — uv (recommended)
+
+[Install uv](https://docs.astral.sh/uv/getting-started/installation/), then:
+
 ```bash
-python app.py
+uv sync                      # cu130 by default
+uv sync --no-dev             # without ruff/mypy/pytest
+```
+
+To build against a different CUDA, change the URL in the `[[tool.uv.index]]` block of `pyproject.toml` (e.g. `.../cu124`) and re-run `uv sync`.
+
+### Option B — pip
+
+Install with the PyTorch wheel matching your NVIDIA driver:
+
+```bash
+# CUDA 13.0  (driver >= 580)
+pip install . --extra-index-url https://download.pytorch.org/whl/cu130
+
+# CPU only / macOS
+pip install . --extra-index-url https://download.pytorch.org/whl/cpu
+```
+
+For editable installs, add `-e`:
+
+```bash
+pip install -e . --extra-index-url https://download.pytorch.org/whl/cu121
+```
+
+> **macOS note**: xFormers does not provide macOS wheels
+> ([facebookresearch/xformers#775](https://github.com/facebookresearch/xformers/issues/775#issuecomment-1611284979)).
+> Remove the `xformers>=0.0.30` line from `pyproject.toml` before `pip install .` on macOS.
+> The DINOv2 code detects its absence at runtime and falls back to the PyTorch SDPA path.
+
+
+## ▶️ Run the example
+
+```bash
+# pip
+python example.py <panorama.png> <output_dir> [colmap|normal] [scale]
+
+# uv
+uv run python example.py <panorama.png> <output_dir> [colmap|normal] [scale]
 ```
 
 ## 📦 Python API
 
-ORB provides a simple Python API for depth prediction:
-
 ```python
 from orb import Orb
 
-# Context manager (automatic cleanup)
+# Context manager (automatic cleanup of GPU memory)
 with Orb() as predictor:
     distance = predictor.predict('panorama.png')
 
 # One-liner
 from orb import predict_pano_depth
 distance = predict_pano_depth('panorama.png')
+
+# Export to COLMAP reconstruction
+from orb import export_to_colmap
+export_to_colmap('panorama.png', distance, 'colmap_output/')
 ```
 
-See `orb/predictor.py` for more examples and API documentation.
+See [`orb/api.py`](orb/api.py) for the full API and options.
 
 ## 🤝 Acknowledgement
 
