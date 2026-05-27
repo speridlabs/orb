@@ -25,7 +25,10 @@ def distance_to_points(distance: np.ndarray) -> np.ndarray:
 
 def points_to_normal(points: np.ndarray, mask: np.ndarray) -> Image.Image:
 
-    normal, normal_mask = utils3d.numpy.points_to_normals(points, mask)
+    # utils3d.numpy uses lazy __getattr__; static type checkers can't resolve the
+    # real signature, but at runtime this accepts (point, mask) and returns
+    # (normal, normal_mask) when `mask` is provided. See utils3d/numpy/maps.py.
+    normal, normal_mask = utils3d.numpy.point_map_to_normal_map(points, mask)  # pyright: ignore[reportCallIssue]
     normal = normal * np.array([-1, -1, 1])
 
     normal_norm = np.linalg.norm(normal, axis=-1, keepdims=True)

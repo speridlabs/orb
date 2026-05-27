@@ -48,7 +48,15 @@ dependencies = [
     # No PyPI release, installed from git commit pin.
     # Because of this direct-URL dep, orb is installed from a local clone
     # (`pip install .` / `uv sync`) rather than from PyPI.
-    "utils3d @ git+https://github.com/EasternJournalist/utils3d.git@3913c65d81e05e47b9f367250cf8c0f7462a0900",
+    # Pin matches the one MoGe v2 transitively requires so uv's resolver
+    # doesn't see a direct-URL conflict for the same package.
+    "utils3d @ git+https://github.com/EasternJournalist/utils3d.git@3fab839f0be9931dac7c8488eb0e1600c236e183",
+
+    # ---- MoGe v2 (metric depth reference) ----
+    # Microsoft's MoGe v2 monocular geometry model. Used to recover metric
+    # scale from a front-view crop of the panorama. See orb/metric.py.
+    # Pinned to a known-good commit; bump as upstream stabilizes the API.
+    "moge @ git+https://github.com/microsoft/MoGe.git@07444410f1e33f402353b99d6ccd26bd31e469e8",
 ]
 
 [project.urls]

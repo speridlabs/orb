@@ -44,6 +44,7 @@ from accelerate.utils import InitProcessGroupKwargs, set_seed
 
 from .model.spherevit import SphereViT
 
+from .metric import DEFAULT_MOGE_MODEL_ID, compute_metric_scale_factor, load_moge_model
 from .utils.vis import colorize_distance
 from .utils.meta import ModelLifecycleMeta
 from .utils.io import read_cv2_image, torch_transform, tensorize, read_mask
@@ -62,7 +63,17 @@ class Orb(metaclass=ModelLifecycleMeta):
     def __enter__(self) -> "Orb": ...
     def __exit__(self, exc_type, exc_val, exc_tb) -> bool: ...
 
-    def __init__(self, min_pixels: int = 580000, max_pixels: int = 620000, mixed_precision: str = "fp16", seed: int = 42, verbose: bool = False):
+    def __init__(
+        self,
+        min_pixels: int = 580000,
+        max_pixels: int = 620000,
+        mixed_precision: str = "fp16",
+        seed: int = 42,
+        verbose: bool = False,
+        metric: bool = True,
+        moge_model_id: str = DEFAULT_MOGE_MODEL_ID,
+        lazy_load_moge: bool = False,
+    ):
         """
         Initialize ORB panorama geometry predictor.
 
@@ -73,11 +84,29 @@ class Orb(metaclass=ModelLifecycleMeta):
                            Use 'fp16' for GPU, 'no' for CPU
             seed: Random seed for reproducibility
             verbose: Print initialization info
+            metric: If True (default), rescale the predicted scale-invariant
+                distance map to metric scale (meters) using a MoGe v2 reference
+                on a front-view crop of the panorama. Per-call control is
+                available via the `metric` kwarg on `predict()` and
+                `predict_multiple()`.
+            moge_model_id: HuggingFace ID of the MoGe v2 checkpoint used as the
+                metric reference. Defaults to `Ruicheng/moge-2-vitl-normal`
+                (the biggest variant, 331M params, ViT-L + normals).
+            lazy_load_moge: If False (default), MoGe is loaded eagerly here so
+                the first `predict(metric=True)` call has no extra latency. If
+                True, MoGe is loaded on first metric inference - saves VRAM
+                when the user mostly calls `metric=False`.
         """
         self.verbose = verbose
         self.config = self._create_config(min_pixels, max_pixels, mixed_precision)
         self.accelerator = self._init_accelerator()
         self.model = self._load_model()
+        self.metric = metric
+        self.moge_model_id = moge_model_id
+        self.lazy_load_moge = lazy_load_moge
+        self.moge_model = None
+        if metric and not lazy_load_moge:
+            self._ensure_moge_loaded()
         self._is_loaded = True
         set_seed(seed)
 
@@ -87,6 +116,8 @@ class Orb(metaclass=ModelLifecycleMeta):
             print(f"Model dtype: {self.config['spherevit']['dtype']}")
             print(f"Image size range: {min_pixels} - {max_pixels} pixels")
             print(f"Approx. panorama size range: {int(np.sqrt(min_pixels*2))} x {int(np.sqrt(min_pixels))} to {int(np.sqrt(max_pixels*2))} x {int(np.sqrt(max_pixels))}")
+            print(f"Metric anchoring: {'enabled' if metric else 'disabled'}"
+                  f"{' (lazy MoGe load)' if metric and lazy_load_moge else ''}")
 
     def _create_config(self, min_pixels: int, max_pixels: int, mixed_precision: str) -> Dict:
         return {
@@ -147,6 +178,37 @@ class Orb(metaclass=ModelLifecycleMeta):
 
         return model
 
+    def _ensure_moge_loaded(self) -> None:
+        """Load MoGe v2 on demand. Idempotent."""
+        if self.moge_model is not None:
+            return
+        self.moge_model = load_moge_model(
+            model_id=self.moge_model_id,
+            device=self.accelerator.device,
+            dtype=self.config['spherevit']['dtype'],
+            verbose=self.verbose,
+        )
+
+    def _apply_metric_scale(self, distance: np.ndarray, pano_rgb: np.ndarray) -> np.ndarray:
+        """Rescale the predicted distance map to metric using a MoGe reference.
+
+        Returns the input unchanged on any failure (the metric helper logs a
+        warning and returns scale=1.0 internally).
+        """
+        # Free cached SphereViT activations so the MoGe load + forward pass
+        # fits on cards where the two models' working sets compound (e.g. 8 GB).
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        self._ensure_moge_loaded()
+        scale = compute_metric_scale_factor(
+            pano_rgb=pano_rgb,
+            pano_distance=distance,
+            moge_model=self.moge_model,
+            device=self.accelerator.device,
+            verbose=self.verbose,
+        )
+        return distance * scale
+
     def _unload_impl(self) -> None:
         """
         Default unload: move model to CPU, drop references to model
@@ -156,6 +218,14 @@ class Orb(metaclass=ModelLifecycleMeta):
             if self.model.module: self.model = self.model.module
             if self.model.to: self.model.to("cpu")
             del self.model
+
+        if self.moge_model is not None:
+            try:
+                self.moge_model.to("cpu")
+            except Exception:  # noqa: BLE001 - best-effort cleanup
+                pass
+            del self.moge_model
+            self.moge_model = None
 
         if self.accelerator is not None:
             if self.accelerator.free_memory is not None: self.accelerator.free_memory()
@@ -182,28 +252,44 @@ class Orb(metaclass=ModelLifecycleMeta):
         return torch_image, cv2_image, mask_array
 
     @torch.no_grad()
-    def predict(self, image: Union[str, np.ndarray, Image.Image], mask: Optional[Union[str, np.ndarray]] = None) -> np.ndarray:
+    def predict(
+        self,
+        image: Union[str, np.ndarray, Image.Image],
+        mask: Optional[Union[str, np.ndarray]] = None,
+        metric: Optional[bool] = None,
+    ) -> np.ndarray:
         """
         Predict depth/distance from a single 360° panorama.
 
         Args:
             image: Input panorama image (path, numpy array, or PIL Image)
             mask: Optional mask for invalid pixels (e.g., sky mask)
+            metric: Override the instance-level `metric` setting for this call.
+                If None (default), use `self.metric` (which defaults to True).
+                When True, the returned distance map is in metric units (meters)
+                via MoGe v2 anchoring on a front-view crop.
 
         Returns:
-            Distance map as numpy array with shape (H, W)
+            Distance map as numpy array with shape (H, W). Values are in meters
+            when metric anchoring is enabled and succeeds, otherwise in the
+            model's scale-invariant units.
         """
         if not self._is_loaded: self.reload()
         if self.model is None: raise ValueError("Something bad happened in prediction")
 
+        use_metric = self.metric if metric is None else bool(metric)
+
         if self.verbose:
             print("Starting prediction...")
 
-        torch_image, _, _ = self._preprocess_image(image, mask)
+        torch_image, cv2_image, _ = self._preprocess_image(image, mask)
 
         autocast_ctx = torch.autocast(self.accelerator.device.type)
         if torch.backends.mps.is_available(): autocast_ctx = nullcontext()
         with autocast_ctx: distance = self.model(torch_image).detach().cpu().numpy()[0]
+
+        if use_metric:
+            distance = self._apply_metric_scale(distance, cv2_image)
 
         if self.verbose:
             print("Prediction completed.")
@@ -219,6 +305,7 @@ class Orb(metaclass=ModelLifecycleMeta):
         depth_image: bool = True,
         normal_image: bool = True,
         visualization: bool = False,
+        metric: Optional[bool] = None,
     ) -> Dict:
         """
         Predict and save results to disk.
@@ -231,6 +318,10 @@ class Orb(metaclass=ModelLifecycleMeta):
             depth_image: Save depth as float32 TIFF (original scale, no quantization)
             normal_image: Save normal map as RGB PNG image
             visualization: Save colored distance visualization as .png
+            metric: Override the instance-level `metric` setting for this call.
+                If None (default), use `self.metric` (which defaults to True).
+                When True, all distance-derived outputs (depth_image, pointcloud,
+                normals) are in metric units (meters).
 
         Returns:
             Dictionary containing:
@@ -243,12 +334,14 @@ class Orb(metaclass=ModelLifecycleMeta):
                 - 'output_paths': Only if output_dir is not none, contains the paths of the resources saved
 
         Note:
-            - The model outputs scale-invariant distance (98th percentile normalized to ~1.0)
-            - All outputs use the original model scale (typically values in range [0, ~1.5])
-            - For metric reconstruction, users should align to known scene dimensions
+            - With `metric=True` (default), outputs are in meters via MoGe v2 anchoring.
+            - With `metric=False`, the model emits scale-invariant distance
+              (98th percentile normalized to ~1.0, typically in [0, ~1.5]).
         """
         if not self._is_loaded: self.reload()
         if self.model is None: raise ValueError("Something bad happened in prediction")
+
+        use_metric = self.metric if metric is None else bool(metric)
 
         if self.verbose:
             print("Starting prediction...")
@@ -262,6 +355,9 @@ class Orb(metaclass=ModelLifecycleMeta):
         torch_image, cv2_image, mask_array = self._preprocess_image(image, mask)
         with autocast_ctx:
             distance = self.model(torch_image).detach().cpu().numpy()[0]
+
+        if use_metric:
+            distance = self._apply_metric_scale(distance, cv2_image)
 
         points = None
         if output_dir: os.makedirs(output_dir, exist_ok=True)
@@ -305,7 +401,11 @@ class Orb(metaclass=ModelLifecycleMeta):
 
         return results
 
-def predict_pano_depth(image: Union[str, np.ndarray, Image.Image], mask: Optional[Union[str, np.ndarray]] = None) -> np.ndarray:
+def predict_pano_depth(
+    image: Union[str, np.ndarray, Image.Image],
+    mask: Optional[Union[str, np.ndarray]] = None,
+    metric: bool = True,
+) -> np.ndarray:
     """
     One-line depth prediction for 360° panoramas.
     Model is automatically loaded and unloaded.
@@ -313,10 +413,15 @@ def predict_pano_depth(image: Union[str, np.ndarray, Image.Image], mask: Optiona
     Args:
         image: Input panorama image (path, numpy array, or PIL Image)
         mask: Optional mask for invalid pixels
+        metric: If True (default), rescale to metric units (meters) using MoGe v2.
+            If False, return the model's scale-invariant distance.
 
     Returns:
-        Distance map as numpy array (H, W)
+        Distance map as numpy array (H, W). Values are in meters when
+        `metric=True` and anchoring succeeds.
     """
-    with Orb() as predictor:
-        output = predictor.predict(image, mask)
-    return output # pyright: ignore
+    predictor = Orb(metric=metric)
+    try:
+        return predictor.predict(image, mask)
+    finally:
+        predictor.unload()

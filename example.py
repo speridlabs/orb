@@ -25,7 +25,7 @@ def main():
         print("Error: mode must be 'colmap' or 'normal'")
         sys.exit(1)
 
-    model = Orb(verbose=False)
+    model = Orb(verbose=False, lazy_load_moge=True)
 
     if mode == "colmap":
         pano_predictions = model.predict_multiple(input_path)
