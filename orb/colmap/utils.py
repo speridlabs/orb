@@ -96,6 +96,33 @@ def get_virtual_rotations(num_views: int):
     return rots
 
 
+_CUBE_FACE_NAMES = ("y000", "y090", "y180", "y270", "up", "down")
+
+
+def get_cube_face_rotations() -> dict:
+    """The 6 exact cube-face rotations (world-from-camera, COLMAP y-down), same
+    sampling convention as `get_virtual_rotations`. Poles use a fixed frame — the
+    yaw formula degenerates at pitch ±90. Keys: y000/y090/y180/y270/up/down."""
+    down_w = np.array([0.0, 1.0, 0.0], dtype=np.float64)
+
+    def horizontal(yaw_deg: float) -> np.ndarray:
+        yaw = np.deg2rad(yaw_deg)
+        z_w = np.array([np.sin(yaw), 0.0, np.cos(yaw)], dtype=np.float64)
+        x_w = np.cross(down_w, z_w)
+        x_w /= np.linalg.norm(x_w) + 1e-9
+        y_w = np.cross(z_w, x_w)
+        return np.stack([x_w, y_w, z_w], axis=0).astype(np.float32)
+
+    return {
+        "y000": horizontal(0.0),
+        "y090": horizontal(90.0),
+        "y180": horizontal(180.0),
+        "y270": horizontal(270.0),
+        "up": np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], dtype=np.float32),
+        "down": np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=np.float32),
+    }
+
+
 def get_virtual_camera_rays(camera: Camera) -> np.ndarray:
     """
     Generate 3D rays for each pixel in the virtual camera.

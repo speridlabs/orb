@@ -9,7 +9,7 @@ from multiprocessing import cpu_count
 from concurrent.futures import ProcessPoolExecutor
 
 from .utils import _load_image_input, _load_mask_input, _load_normal_input
-from .utils import compute_camera_intrinsics, get_virtual_rotations, get_virtual_camera_rays, sample_panorama_perspective, compute_auto_image_size_from_pano
+from .utils import compute_camera_intrinsics, get_virtual_rotations, get_virtual_camera_rays, sample_panorama_perspective, compute_auto_image_size_from_pano, get_cube_face_rotations
 from ._read_write_model import Camera, Image, Point3D, rotmat2qvec, write_model
 from ..utils.distance import distance_to_points, points_to_ply
 
@@ -159,9 +159,12 @@ def export_to_colmap(
     PILImage.fromarray(pano_rgb).save(output_dir / "panorama.png")
     PILImage.fromarray(pano_depth.astype(np.float32)).save(output_dir / "panorama_depth.tiff")
 
+    export_cube_refs(pano_rgb, output_dir, fov_deg=90.0)
+
     if verbose:
         print(f"    - ✓ Saved point cloud to {pointcloud_path}")
         print(f"    - ✓ Saved panorama RGB and depth")
+        print(f"    - ✓ Saved 6 cube-face refs to {output_dir / 'cube_refs'}")
 
     rotations = get_virtual_rotations(num_views=num_views)
     intrinsics = compute_camera_intrinsics(image_width=image_width, image_height=image_height, hfov_deg=fov_deg, vfov_deg=fov_deg)
@@ -258,6 +261,38 @@ def export_to_colmap(
         "images": images,
         "points3D": points3D,
     }
+
+def export_cube_refs(
+    panorama_rgb: Union[str, Path, np.ndarray, PILImage.Image],
+    output_dir: Union[str, Path],
+    fov_deg: float = 90.0,
+) -> Path:
+    """Sample the 6 exact cube faces into ``output_dir/cube_refs/`` (downstream
+    inpaint references). Not registered in the COLMAP model, so reconstruction
+    training never sees them."""
+    pano_rgb = _load_image_input(panorama_rgb)
+    pano_height, pano_width = pano_rgb.shape[:2]
+    if pano_width != pano_height * 2:
+        raise ValueError("image is not a panorama")
+
+    image_width, image_height = compute_auto_image_size_from_pano(
+        pano_width=pano_width, pano_height=pano_height, fov_deg=fov_deg)
+    intrinsics = compute_camera_intrinsics(
+        image_width=image_width, image_height=image_height, hfov_deg=fov_deg, vfov_deg=fov_deg)
+    camera = Camera(
+        id=1, model="SIMPLE_PINHOLE", width=image_width, height=image_height,
+        params=np.array([intrinsics["fx"], intrinsics["cx"], intrinsics["cy"]], dtype=np.float64))
+    rays_in_cam = get_virtual_camera_rays(camera)
+
+    cube_dir = Path(output_dir) / "cube_refs"
+    cube_dir.mkdir(parents=True, exist_ok=True)
+    for name, cam_from_pano_r in get_cube_face_rotations().items():
+        face = sample_panorama_perspective(
+            pano_image=pano_rgb, camera=camera, cam_from_pano_r=cam_from_pano_r,
+            rays_in_cam=rays_in_cam, interpolation=cv2.INTER_LINEAR)
+        PILImage.fromarray(face).save(cube_dir / f"cube_{name}.png")
+    return cube_dir
+
 
 def _generate_single_view(args):
     """
