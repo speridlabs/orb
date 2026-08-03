@@ -5,10 +5,14 @@ import scipy.sparse as sp
 from scipy.sparse.linalg import spsolve
 from typing import Optional
 
+from ..utils.distance import grid_normals
+
 
 # Field resolution: the correction is a low-frequency gauge error, so it is solved on a coarse
-# ERP grid and upsampled. Solving at panorama resolution fits texture, not pose.
-_HC, _WC = 256, 512
+# ERP grid and upsampled. Solving at panorama resolution fits texture, not pose. Public because a
+# caller that partitions the panorama has to align its blocks with these cells.
+FIELD_GRID = (256, 512)
+_HC, _WC = FIELD_GRID
 
 # Weights and smoothing measured over 20 scenes (2026-07-30): the rectification improves 15 and
 # damages 0. Walls dominate the floor by 50x because a floor plane is nearly parallel to the rays
@@ -42,13 +46,6 @@ def _geom(H: int, W: int) -> tuple[np.ndarray, np.ndarray]:
                      np.broadcast_to(sp_, (H, W)),
                      np.broadcast_to(cy * cp, (H, W))], -1)
     return dirs, np.broadcast_to(cp, (H, W)).copy()
-
-
-def _grid_normals(points: np.ndarray) -> np.ndarray:
-    dr = np.gradient(points, axis=0)
-    dc = (np.roll(points, -1, 1) - np.roll(points, 1, 1)) * 0.5
-    n = np.cross(dr, dc)
-    return n / np.maximum(np.linalg.norm(n, axis=-1), 1e-12)[..., None]
 
 
 def _tukey_constant(x: np.ndarray, w: np.ndarray, iters: int = 30) -> tuple[float, np.ndarray]:
@@ -255,6 +252,31 @@ def solve_rectification_field(panorama_depth: np.ndarray, verbose: bool = False,
         or None when the scene is refused — see the refusal gates. stats always carries what was
         measured, plus 'verdict'.
     """
+    constraints, stats = extract_gauge_constraints(panorama_depth, verbose=verbose, device=device)
+    if constraints is None:
+        return None, stats
+    field, field_stats = solve_gauge_field(constraints)
+    stats.update(field_stats)
+    return field, stats
+
+
+def extract_gauge_constraints(panorama_depth: np.ndarray, verbose: bool = False,
+                              device: Optional[str] = None) -> tuple[Optional[dict], dict]:
+    """Read the gauge observations off a panorama, without solving anything.
+
+    Separate from the solve because the plane search is the expensive half and a caller may need
+    several fields from one extraction — that is what the held-out gate does, solving on one half of
+    the panorama and measuring on the other.
+
+    Args:
+        panorama_depth: (H,W) ERP distance map.
+        verbose: Print the accepted wall planes.
+        device: Torch device for the plane search. Defaults to cuda when available.
+
+    Returns:
+        (constraints, stats), or (None, stats) when the scene is refused. The constraints dict is
+        the input of solve_gauge_field and carries the per-channel masks and target log-gains.
+    """
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
     depth = np.asarray(panorama_depth, dtype=np.float32)
@@ -265,12 +287,11 @@ def solve_rectification_field(panorama_depth: np.ndarray, verbose: bool = False,
     # The gauge observations are scale-free, so the solve runs on median-normalised depth and the
     # resulting gain applies unchanged to the original.
     valid = np.isfinite(depth) & (depth > 0)
-    scale = float(np.median(depth[valid]))
-    depth = depth / scale
+    depth = depth / float(np.median(depth[valid]))
     valid = np.isfinite(depth) & (depth > 0.02)
 
     dirs, cos_lat = _geom(H, W)
-    normals = _grid_normals(dirs * depth[..., None])
+    normals = grid_normals(dirs * depth[..., None])
 
     floor, stats = _floor_constraint(depth, dirs, cos_lat, valid, np.abs(normals[..., 1]))
     if floor is None:
@@ -278,19 +299,41 @@ def solve_rectification_field(panorama_depth: np.ndarray, verbose: bool = False,
         return None, stats
 
     wall, n_planes = _wall_constraint(depth, dirs, valid, normals, device, verbose)
-    far = valid & (depth > np.percentile(depth[valid], _FAR_PCT))
     stats["wall_planes"] = n_planes
+    return {"floor": floor, "wall": wall,
+            "far": valid & (depth > np.percentile(depth[valid], _FAR_PCT)),
+            "cos_lat": cos_lat, "shape": (H, W)}, stats
+
+
+def solve_gauge_field(constraints: dict, keep: Optional[np.ndarray] = None
+                      ) -> tuple[np.ndarray, dict]:
+    """Screened-Poisson solve over extracted constraints.
+
+    Args:
+        constraints: As returned by extract_gauge_constraints.
+        keep: (H,W) bool restricting which pixels are allowed to constrain the solve. The far
+            channel is left alone — it carries no gauge information, only a weak pull that keeps
+            unobserved sky from drifting. None uses everything.
+
+    Returns:
+        (field, stats) — (H,W) float32 log-gain, applied as depth * exp(field).
+    """
+    H, W = constraints["shape"]
+    floor, wall = constraints["floor"], constraints["wall"]
+    floor_mask, wall_mask = floor["mask"], wall["mask"]
+    if keep is not None:
+        floor_mask = floor_mask & keep
+        wall_mask = wall_mask & keep
 
     coarse, clamped = _solve_field(
-        [(floor["mask"], floor["target"], _W_FLOOR, floor["px_weight"]),
-         (wall["mask"], wall["target"], _W_WALL, None),
-         (far, np.zeros((H, W), np.float32), _W_FAR, None)], cos_lat, H, W)
+        [(floor_mask, floor["target"], _W_FLOOR, floor["px_weight"]),
+         (wall_mask, wall["target"], _W_WALL, None),
+         (constraints["far"], np.zeros((H, W), np.float32), _W_FAR, None)],
+        constraints["cos_lat"], H, W)
     field = _upsample_wrap(coarse, H, W).astype(np.float32)
-
-    stats.update({"verdict": "rectified", "clamped_frac": round(clamped, 3),
-                  "max_abs_gain": round(float(np.abs(coarse).max()), 3),
-                  "median_abs_gain": round(float(np.median(np.abs(field))), 4)})
-    return field, stats
+    return field, {"verdict": "rectified", "clamped_frac": round(clamped, 3),
+                   "max_abs_gain": round(float(np.abs(coarse).max()), 3),
+                   "median_abs_gain": round(float(np.median(np.abs(field))), 4)}
 
 
 def rectify_panorama_depth(panorama_depth: np.ndarray, verbose: bool = False,

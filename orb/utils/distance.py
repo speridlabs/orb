@@ -23,6 +23,17 @@ def distance_to_points(distance: np.ndarray) -> np.ndarray:
     dirs = np.stack([x, y, z], axis=-1)
     return dirs * distance[..., None]
 
+def grid_normals(points: np.ndarray) -> np.ndarray:
+    """Unit normals of an ERP point map, from finite differences on the grid itself.
+
+    Geometry in the sparse frame, not a visualisation: no sign flips, no channel swaps, and the
+    azimuth difference wraps. points_to_normal is the colorised variant and is not interchangeable.
+    """
+    dr = np.gradient(points, axis=0)
+    dc = (np.roll(points, -1, 1) - np.roll(points, 1, 1)) * 0.5
+    n = np.cross(dr, dc)
+    return n / np.maximum(np.linalg.norm(n, axis=-1), 1e-12)[..., None]
+
 def points_to_normal(points: np.ndarray, mask: np.ndarray) -> Image.Image:
 
     # utils3d.numpy uses lazy __getattr__; static type checkers can't resolve the
