@@ -71,9 +71,13 @@ with Orb() as predictor:
 from orb import predict_pano_depth
 distance = predict_pano_depth('panorama.png')
 
-# Export to COLMAP reconstruction
+# Export to COLMAP reconstruction (the geometry is squared first; rectify=False to skip)
 from orb import export_to_colmap
 export_to_colmap('panorama.png', distance, 'colmap_output/')
+
+# Or square a depth panorama on its own
+from orb import rectify_panorama_depth
+distance, stats = rectify_panorama_depth(distance)
 ```
 
 See [`orb/api.py`](orb/api.py) for the full API and options.

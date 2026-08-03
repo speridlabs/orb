@@ -8,6 +8,7 @@ from typing import Union, Optional
 from multiprocessing import cpu_count
 from concurrent.futures import ProcessPoolExecutor
 
+from .rectify import rectify_panorama_depth
 from .utils import _load_image_input, _load_mask_input, _load_normal_input
 from .utils import compute_camera_intrinsics, get_virtual_rotations, get_virtual_camera_rays, sample_panorama_perspective, compute_auto_image_size_from_pano, get_cube_face_rotations
 from ._read_write_model import Camera, Image, Point3D, rotmat2qvec, write_model
@@ -32,6 +33,7 @@ def export_to_colmap(
     verbose: bool = False,
     scene_scale: float = 1,
     max_points: Optional[int] = None,
+    rectify: bool = True,
 ) -> dict:
     """
     Export panorama predictions to COLMAP format with perspective views.
@@ -57,6 +59,8 @@ def export_to_colmap(
         verbose: Print progress information.
         scene_scale: Scale factor to apply to depth values.
         max_points: Maximum number of points to include in pointcloud and COLMAP reconstruction. If None, all points are used.
+        rectify: Square the panorama's geometry before deriving anything from it (see rectify.py).
+            Scenes without a readable floor are refused and pass through untouched.
 
     Returns:
         Dictionary with:
@@ -68,6 +72,7 @@ def export_to_colmap(
             - 'cameras':  dict[int, orb.colmap._read_write_model.Camera].
             - 'images':   dict[int, orb.colmap._read_write_model.Image].
             - 'points3D': dict[int, orb.colmap._read_write_model.Point3D].
+            - 'rectification': Stats of the rectification solve, or its refusal.
 
     Raises:
         ValueError: If panorama_depth is None or num_views is incompatible.
@@ -119,6 +124,13 @@ def export_to_colmap(
         print(f"    - Panorama size: {pano_width}x{pano_height}")
         print(f"    - FOV: {fov_deg:.1f}°")
         print(f"    - Output size per Image (auto): {image_width}x{image_height}")
+
+    # Before anything derives from the depth: the point cloud, the TIFF, the per-view depth maps
+    # and the sparse points all come from pano_depth, so correcting it here is what keeps them
+    # consistent with each other. A correction applied afterwards has to patch each artifact.
+    rectification = {"verdict": "disabled"}
+    if rectify:
+        pano_depth, rectification = rectify_panorama_depth(pano_depth, verbose=verbose)
 
     if verbose:
         print(f"    - Generating point cloud from panorama...")
@@ -260,6 +272,7 @@ def export_to_colmap(
         "cameras": cameras,
         "images": images,
         "points3D": points3D,
+        "rectification": rectification,
     }
 
 def export_cube_refs(
