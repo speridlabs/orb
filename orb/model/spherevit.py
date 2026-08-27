@@ -32,11 +32,16 @@ class SphereViT(nn.Module, PyTorchModelHubMixin):
         self.device = args[0]
         return super().to(*args)
 
-    def forward(self, images):
+    def forward(self, images, *, min_pixels=None, max_pixels=None):
         B, _, H, W = images.shape
+        if min_pixels is None:
+            min_pixels = self.config['inference']['min_pixels']
+        if max_pixels is None:
+            max_pixels = self.config['inference']['max_pixels']
+        if min_pixels <= 0 or max_pixels < min_pixels:
+            raise ValueError('Invalid pixel budget')
         current_pixels = H * W
-        target_pixels = min(self.config['inference']['max_pixels'], 
-            max(self.config['inference']['min_pixels'], current_pixels))
+        target_pixels = min(max_pixels, max(min_pixels, current_pixels))
         factor = sqrt(target_pixels / current_pixels)
         sphere_config = deepcopy(self.config['spherevit']['sphere'])
         sphere_config['width'] *= factor
