@@ -49,6 +49,7 @@ from .utils.vis import colorize_distance
 from .utils.meta import ModelLifecycleMeta
 from .utils.io import read_cv2_image, torch_transform, tensorize, read_mask
 from .utils.distance import distance_to_points, points_to_normal, points_to_ply
+from .yaw import refused_decision, roll_panorama, select_yaw
 
 
 class Orb(metaclass=ModelLifecycleMeta):
@@ -73,6 +74,7 @@ class Orb(metaclass=ModelLifecycleMeta):
         metric: bool = True,
         moge_model_id: str = DEFAULT_MOGE_MODEL_ID,
         lazy_load_moge: bool = False,
+        canonicalize_yaw: bool = False,
     ):
         """
         Initialize ORB panorama geometry predictor.
@@ -96,12 +98,15 @@ class Orb(metaclass=ModelLifecycleMeta):
                 the first `predict(metric=True)` call has no extra latency. If
                 True, MoGe is loaded on first metric inference - saves VRAM
                 when the user mostly calls `metric=False`.
+            canonicalize_yaw: If True, align a supported structural axis with
+                panorama front before the final prediction.
         """
         self.verbose = verbose
         self.config = self._create_config(min_pixels, max_pixels, mixed_precision)
         self.accelerator = self._init_accelerator()
         self.model = self._load_model()
         self.metric = metric
+        self.canonicalize_yaw = canonicalize_yaw
         self.moge_model_id = moge_model_id
         self.lazy_load_moge = lazy_load_moge
         self.moge_model = None
@@ -231,25 +236,77 @@ class Orb(metaclass=ModelLifecycleMeta):
             if self.accelerator.free_memory is not None: self.accelerator.free_memory()
             del self.accelerator
 
-    def _preprocess_image(
+    def _decode_inputs(
         self,
         image: Union[str, np.ndarray, Image.Image],
-        mask: Optional[Union[str, np.ndarray]] = None
-    ) -> Tuple[torch.Tensor, np.ndarray, np.ndarray]:
+        mask: Optional[Union[str, np.ndarray]] = None,
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        if isinstance(image, str):
+            rgb = read_cv2_image(image)
+        elif isinstance(image, np.ndarray):
+            rgb = image.copy()
+        elif isinstance(image, Image.Image):
+            rgb = np.array(image)
+        else:
+            raise TypeError(f"Unsupported image type: {type(image)!r}")
 
-        if isinstance(image, str): cv2_image = read_cv2_image(image)
-        elif isinstance(image, np.ndarray): cv2_image = image.copy()
-        elif isinstance(image, Image.Image): cv2_image = np.array(image)
+        if mask is None:
+            mask_array = np.ones(rgb.shape[:2], dtype=bool)
+        elif isinstance(mask, str):
+            mask_array = read_mask(mask)
+        elif isinstance(mask, np.ndarray):
+            mask_array = mask > 0
+        else:
+            raise TypeError(f"Unsupported mask type: {type(mask)!r}")
+        if mask_array.shape != rgb.shape[:2]:
+            raise ValueError("Mask shape must match panorama shape")
+        return rgb, mask_array
 
-        torch_image = torch_transform(cv2_image)
+    @torch.no_grad()
+    def _forward_distance(
+        self,
+        rgb: np.ndarray,
+        min_pixels: Optional[int] = None,
+        max_pixels: Optional[int] = None,
+    ) -> np.ndarray:
+        image = tensorize(
+            torch_transform(rgb),
+            self.config['spherevit']['dtype'],
+            self.accelerator.device,
+        )
+        autocast_ctx = torch.autocast(self.accelerator.device.type)
+        if torch.backends.mps.is_available():
+            autocast_ctx = nullcontext()
+        with autocast_ctx:
+            distance = self.model(
+                image,
+                min_pixels=min_pixels,
+                max_pixels=max_pixels,
+            )
+        return distance.detach().cpu().numpy()[0]
 
-        if mask is None: mask_array = np.ones(torch_image.shape[1:], dtype=bool)
-        elif isinstance(mask, str): mask_array = read_mask(mask)
-        elif isinstance(mask, np.ndarray): mask_array = mask > 0
-
-        torch_image = tensorize(torch_image, self.config['spherevit']['dtype'], self.accelerator.device)
-
-        return torch_image, cv2_image, mask_array
+    def _prepare_prediction(
+        self,
+        image: Union[str, np.ndarray, Image.Image],
+        mask: Optional[Union[str, np.ndarray]],
+        canonicalize_yaw: bool,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Optional[dict]]:
+        rgb, mask_array = self._decode_inputs(image, mask)
+        metadata = None
+        if canonicalize_yaw:
+            analysis = np.array(
+                Image.fromarray(rgb).resize((1024, 512), Image.Resampling.LANCZOS)
+            )
+            low = self._forward_distance(analysis, 145000, 155000)
+            high = self._forward_distance(analysis, 580000, 620000)
+            try:
+                decision = select_yaw(low, high, rgb.shape[1])
+            except ValueError as error:
+                decision = refused_decision(str(error))
+            rgb = roll_panorama(rgb, decision.shift_px)
+            mask_array = roll_panorama(mask_array, decision.shift_px)
+            metadata = decision.to_dict()
+        return self._forward_distance(rgb), rgb, mask_array, metadata
 
     @torch.no_grad()
     def predict(
@@ -257,43 +314,44 @@ class Orb(metaclass=ModelLifecycleMeta):
         image: Union[str, np.ndarray, Image.Image],
         mask: Optional[Union[str, np.ndarray]] = None,
         metric: Optional[bool] = None,
-    ) -> np.ndarray:
+        canonicalize_yaw: Optional[bool] = None,
+        return_metadata: bool = False,
+    ):
         """
         Predict depth/distance from a single 360° panorama.
 
         Args:
             image: Input panorama image (path, numpy array, or PIL Image)
             mask: Optional mask for invalid pixels (e.g., sky mask)
-            metric: Override the instance-level `metric` setting for this call.
-                If None (default), use `self.metric` (which defaults to True).
-                When True, the returned distance map is in metric units (meters)
-                via MoGe v2 anchoring on a front-view crop.
+            metric: Override the instance-level metric setting.
+            canonicalize_yaw: Override the instance-level yaw setting.
+            return_metadata: Return `(distance, yaw_metadata)` when True.
 
         Returns:
-            Distance map as numpy array with shape (H, W). Values are in meters
-            when metric anchoring is enabled and succeeds, otherwise in the
-            model's scale-invariant units.
+            Distance map `(H, W)`, optionally paired with yaw metadata.
         """
         if not self._is_loaded: self.reload()
         if self.model is None: raise ValueError("Something bad happened in prediction")
 
         use_metric = self.metric if metric is None else bool(metric)
+        use_yaw = (
+            self.canonicalize_yaw
+            if canonicalize_yaw is None
+            else bool(canonicalize_yaw)
+        )
 
         if self.verbose:
             print("Starting prediction...")
 
-        torch_image, cv2_image, _ = self._preprocess_image(image, mask)
-
-        autocast_ctx = torch.autocast(self.accelerator.device.type)
-        if torch.backends.mps.is_available(): autocast_ctx = nullcontext()
-        with autocast_ctx: distance = self.model(torch_image).detach().cpu().numpy()[0]
-
+        distance, rgb, _, metadata = self._prepare_prediction(image, mask, use_yaw)
         if use_metric:
-            distance = self._apply_metric_scale(distance, cv2_image)
+            distance = self._apply_metric_scale(distance, rgb)
 
         if self.verbose:
             print("Prediction completed.")
 
+        if return_metadata:
+            return distance, metadata or {"verdict": "disabled"}
         return distance
 
     def predict_multiple(
@@ -306,6 +364,7 @@ class Orb(metaclass=ModelLifecycleMeta):
         normal_image: bool = True,
         visualization: bool = False,
         metric: Optional[bool] = None,
+        canonicalize_yaw: Optional[bool] = None,
     ) -> Dict:
         """
         Predict and save results to disk.
@@ -318,10 +377,8 @@ class Orb(metaclass=ModelLifecycleMeta):
             depth_image: Save depth as float32 TIFF (original scale, no quantization)
             normal_image: Save normal map as RGB PNG image
             visualization: Save colored distance visualization as .png
-            metric: Override the instance-level `metric` setting for this call.
-                If None (default), use `self.metric` (which defaults to True).
-                When True, all distance-derived outputs (depth_image, pointcloud,
-                normals) are in metric units (meters).
+            metric: Override the instance-level metric setting.
+            canonicalize_yaw: Override the instance-level yaw setting.
 
         Returns:
             Dictionary containing:
@@ -342,6 +399,11 @@ class Orb(metaclass=ModelLifecycleMeta):
         if self.model is None: raise ValueError("Something bad happened in prediction")
 
         use_metric = self.metric if metric is None else bool(metric)
+        use_yaw = (
+            self.canonicalize_yaw
+            if canonicalize_yaw is None
+            else bool(canonicalize_yaw)
+        )
 
         if self.verbose:
             print("Starting prediction...")
@@ -349,12 +411,11 @@ class Orb(metaclass=ModelLifecycleMeta):
         results = {}
         results["output_paths"] = {}
 
-        autocast_ctx = torch.autocast(self.accelerator.device.type)
-        if torch.backends.mps.is_available(): autocast_ctx = nullcontext()
-
-        torch_image, cv2_image, mask_array = self._preprocess_image(image, mask)
-        with autocast_ctx:
-            distance = self.model(torch_image).detach().cpu().numpy()[0]
+        distance, cv2_image, mask_array, metadata = self._prepare_prediction(
+            image, mask, use_yaw,
+        )
+        if metadata is not None:
+            results["yaw_canonicalization"] = metadata
 
         if use_metric:
             distance = self._apply_metric_scale(distance, cv2_image)
@@ -405,7 +466,9 @@ def predict_pano_depth(
     image: Union[str, np.ndarray, Image.Image],
     mask: Optional[Union[str, np.ndarray]] = None,
     metric: bool = True,
-) -> np.ndarray:
+    canonicalize_yaw: bool = False,
+    return_metadata: bool = False,
+):
     """
     One-line depth prediction for 360° panoramas.
     Model is automatically loaded and unloaded.
@@ -413,15 +476,15 @@ def predict_pano_depth(
     Args:
         image: Input panorama image (path, numpy array, or PIL Image)
         mask: Optional mask for invalid pixels
-        metric: If True (default), rescale to metric units (meters) using MoGe v2.
-            If False, return the model's scale-invariant distance.
+        metric: Rescale to metric units with MoGe v2 when True.
+        canonicalize_yaw: Align a supported structural axis with panorama front.
+        return_metadata: Return `(distance, yaw_metadata)` when True.
 
     Returns:
-        Distance map as numpy array (H, W). Values are in meters when
-        `metric=True` and anchoring succeeds.
+        Distance map `(H, W)`, optionally paired with yaw metadata.
     """
-    predictor = Orb(metric=metric)
+    predictor = Orb(metric=metric, canonicalize_yaw=canonicalize_yaw)
     try:
-        return predictor.predict(image, mask)
+        return predictor.predict(image, mask, return_metadata=return_metadata)
     finally:
         predictor.unload()
