@@ -71,10 +71,17 @@ with Orb() as predictor:
 from orb import predict_pano_depth
 distance = predict_pano_depth('panorama.png')
 
+# Optional yaw canonicalization
+with Orb(canonicalize_yaw=True) as predictor:
+    result = predictor.predict_multiple('panorama.png')
+    print(result['yaw_canonicalization'])
+
 # Export to COLMAP reconstruction
 from orb import export_to_colmap
 export_to_colmap('panorama.png', distance, 'colmap_output/')
 ```
+
+Yaw canonicalization adds two lightweight provisional passes before the final prediction.
 
 See [`orb/api.py`](orb/api.py) for the full API and options.
 
