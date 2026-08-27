@@ -11,6 +11,15 @@ import sys
 import time
 from orb import Orb, export_to_colmap
 
+
+def print_yaw(predictions):
+    decision = predictions["yaw_canonicalization"]
+    print(
+        f"🧭 Yaw: {decision['verdict']} "
+        f"({decision['yaw_deg']:+.2f}°, {decision['shift_px']:+d} px)"
+    )
+
+
 def main():
     if len(sys.argv) < 3:
         print("Usage: python example.py <input_image> <output_path> <scale>")
@@ -25,10 +34,11 @@ def main():
         print("Error: mode must be 'colmap' or 'normal'")
         sys.exit(1)
 
-    model = Orb(verbose=False, lazy_load_moge=True)
+    model = Orb(verbose=False, lazy_load_moge=True, canonicalize_yaw=True)
 
     if mode == "colmap":
         pano_predictions = model.predict_multiple(input_path)
+        print_yaw(pano_predictions)
         model.unload()
 
         pano_rgb = pano_predictions["image"]
@@ -47,7 +57,12 @@ def main():
         )
         print(f"⏱️  COLMAP export time: {time.time() - start_time:.2f} seconds")
     else:
-        model.predict_multiple(input_path, output_dir=output_dir, visualization=True)
+        pano_predictions = model.predict_multiple(
+            input_path,
+            output_dir=output_dir,
+            visualization=True,
+        )
+        print_yaw(pano_predictions)
         model.unload()
 
     print("✅ Done!")

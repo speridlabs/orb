@@ -74,7 +74,7 @@ class Orb(metaclass=ModelLifecycleMeta):
         metric: bool = True,
         moge_model_id: str = DEFAULT_MOGE_MODEL_ID,
         lazy_load_moge: bool = False,
-        canonicalize_yaw: bool = False,
+        canonicalize_yaw: bool = True,
     ):
         """
         Initialize ORB panorama geometry predictor.
