@@ -1,0 +1,63 @@
+{
+ "load_s": 5.84,
+ "vram_weights_gb": 0.86,
+ "vram_peak_gb": 2.31,
+ "scenes": {
+  "casa": {
+   "sky_pct": 0.0,
+   "infer_s": 0.264
+  },
+  "china": {
+   "sky_pct": 35.8,
+   "infer_s": 0.278
+  },
+  "cloud": {
+   "sky_pct": 0.0,
+   "infer_s": 0.271
+  },
+  "cozy": {
+   "sky_pct": 0.0,
+   "infer_s": 0.273
+  },
+  "fantasy": {
+   "sky_pct": 20.0,
+   "infer_s": 0.269
+  },
+  "game": {
+   "sky_pct": 0.0,
+   "infer_s": 0.288
+  },
+  "garden": {
+   "sky_pct": 41.6,
+   "infer_s": 0.272
+  },
+  "gardenR": {
+   "sky_pct": 9.8,
+   "infer_s": 0.273
+  },
+  "glass": {
+   "sky_pct": 0.0,
+   "infer_s": 0.282
+  },
+  "inca": {
+   "sky_pct": 1.2,
+   "infer_s": 0.274
+  },
+  "outside": {
+   "sky_pct": 34.8,
+   "infer_s": 0.284
+  },
+  "pink": {
+   "sky_pct": 13.5,
+   "infer_s": 0.276
+  },
+  "pokemon": {
+   "sky_pct": 32.2,
+   "infer_s": 0.277
+  },
+  "white": {
+   "sky_pct": 0.0,
+   "infer_s": 0.291
+  }
+ }
+}

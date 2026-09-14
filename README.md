@@ -1,88 +1,90 @@
-# ORB: Omni-directional Reconstruction Backbone
+# Orb
 
-**ORB (Omni-directional Reconstruction Backbone)** is a depth estimation model that predicts dense, scale-invariant depth & reconstructs from a single input in an end-to-end manner, with remarkable geometric fidelity and strong zero-shot generalization.
-
-## 🛠️ Installation
-
-Clone the repository first:
-
-```bash
-git clone https://github.com/speridlabs/orb.git
-cd orb
-```
-
-Then pick **one** of the install methods below.
-
-### Option B — uv (recommended)
-
-[Install uv](https://docs.astral.sh/uv/getting-started/installation/), then:
-
-```bash
-uv sync                      # cu130 by default
-uv sync --no-dev             # without ruff/mypy/pytest
-```
-
-To build against a different CUDA, change the URL in the `[[tool.uv.index]]` block of `pyproject.toml` (e.g. `.../cu124`) and re-run `uv sync`.
-
-### Option B — pip
-
-Install with the PyTorch wheel matching your NVIDIA driver:
-
-```bash
-# CUDA 13.0  (driver >= 580)
-pip install . --extra-index-url https://download.pytorch.org/whl/cu130
-
-# CPU only / macOS
-pip install . --extra-index-url https://download.pytorch.org/whl/cpu
-```
-
-For editable installs, add `-e`:
-
-```bash
-pip install -e . --extra-index-url https://download.pytorch.org/whl/cu121
-```
-
-> **macOS note**: xFormers does not provide macOS wheels
-> ([facebookresearch/xformers#775](https://github.com/facebookresearch/xformers/issues/775#issuecomment-1611284979)).
-> Remove the `xformers>=0.0.30` line from `pyproject.toml` before `pip install .` on macOS.
-> The DINOv2 code detects its absence at runtime and falls back to the PyTorch SDPA path.
-
-
-## ▶️ Run the example
-
-```bash
-# pip
-python example.py <panorama.png> <output_dir> [colmap|normal] [scale]
-
-# uv
-uv run python example.py <panorama.png> <output_dir> [colmap|normal] [scale]
-```
-
-## 📦 Python API
+One panorama in; metric distance, normals, points and a sky mask out.
 
 ```python
-from orb import Orb
+import orb
 
-# Context manager (automatic cleanup of GPU memory)
-with Orb() as predictor:
-    distance = predictor.predict('panorama.png')
+model = orb.Orb().cuda()
+out = model("room.jpg")                 # OrbOutput: rgb, distance, rays, points, normal, mask, sky_mask
 
-# One-liner
-from orb import predict_pano_depth
-distance = predict_pano_depth('panorama.png')
-
-# Export to COLMAP reconstruction
-from orb import export_to_colmap
-export_to_colmap('panorama.png', distance, 'colmap_output/')
+orb.save(out, "results/room")           # pano maps + 12 perspective views + pointcloud.ply
+orb.export_to_colmap(out, "results/room")   # + colmap/0/{cameras,images,points3D}.bin
 ```
 
-See [`orb/api.py`](orb/api.py) for the full API and options.
+`Orb` is a `torch.nn.Module`: `.cuda()`, `.eval()`, `.load()` / `.unload()` (weights ↔ VRAM). The pipeline splits the panorama into 42 gnomonic views, runs [MoGe-3](https://github.com/microsoft/MoGe) on each, aligns the views to a common scale and fuses them into one equirectangular distance map with a least-squares solve on the GPU. Sky comes from MoGe-3's surface-probability head on the whole panorama.
 
-## 🤝 Acknowledgement
+## Install
 
-This implementation is impossible without the awesome contributions of [MoGe](https://wangrc.site/MoGePage/), [UniK3D](https://lpiccinelli-eth.github.io/pub/unik3d/), [Lotus](https://lotus3d.github.io/), [Marigold](https://marigoldmonodepth.github.io/), [DINOv2](https://github.com/facebookresearch/dinov2), [Accelerate](https://github.com/huggingface/accelerate), [Gradio](https://github.com/gradio-app/gradio), [HuggingFace Hub](https://github.com/huggingface/huggingface_hub), and [PyTorch](https://pytorch.org/) to the open-source community.
-Built upon the foundational work of the [DA-2](https://arxiv.org/abs/2509.26618).
+Needs: Linux, Python 3.12, an NVIDIA GPU with a CUDA 13 driver. torch 2.11.0 + cu130 is pinned (native Blackwell, see [fornax → B300](https://github.com/speridlabs/fornax#prebuilt-wheel-recommended)).
 
----
+```bash
+uv sync            # runtime
+uv sync --dev      # + ruff, basedpyright, pytest
+uv run orb-prefetch    # optional: weights into the HF cache + first-run kernel compile
+```
 
-Made with ❤️ by [Sperid Labs](https://github.com/speridlabs)
+Pin in your project's `pyproject.toml`:
+
+```toml
+[project]
+dependencies = ["torch==2.11.0", "orb @ git+https://github.com/speridlabs/orb.git"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu130" }
+
+[[tool.uv.index]]
+explicit = true
+name     = "pytorch-cu130"
+url      = "https://download.pytorch.org/whl/cu130"
+```
+
+## Usage
+
+### Call options
+
+```python
+out = model(pano, max_size=2048, fusion_size=1024, sky_threshold=0.2)
+```
+
+| argument | default | effect |
+|---|---|---|
+| `max_size` | 2048 | panorama width fed to MoGe-3 (crops follow: 512 px at 2048, 1024 px at 8192); output maps stay at the input resolution |
+| `fusion_size` | 1024 | width of the equirectangular solve grid |
+| `sky_threshold` | 0.2 | pixels with surface probability below it are sky and placed on a far shell |
+
+Input may be a path, `PIL.Image`, `numpy` array, `torch.Tensor` (HWC or CHW, 0–1 or 0–255) or an `orb.Panorama`; width must be twice the height.
+
+### Save and export
+
+```python
+from orb.io import ViewSet
+
+orb.save(out, "results/room", views=ViewSet(count=12, fov_deg=100), pointcloud="geometry", budget=2_000_000)
+```
+
+```
+results/room/
+├── pano.jpg  pano_depth.tiff  pano_depth.png  pano_normal.png  pano_sky.png  pano_mask.png  meta.json
+├── images/000.jpg …   depths/000.tiff …   normals/000.png …   masks/000.png …
+├── pointcloud.ply
+└── colmap/0/cameras.bin  images.bin  points3D.bin          (export_to_colmap)
+```
+
+Point-cloud kinds: `full`, `geometry`, `sky`, `full_no_edge`, `geometry_no_edge`. `hole_free` and `orb.io.export_mesh` raise `ExportNotImplementedError` for now.
+
+### Compose your own
+
+Every stage is importable and usable on its own — see [`examples/complex.py`](examples/complex.py).
+
+```python
+from orb.stages import Fusion, MoGe3, ScaleAlign, Sky, Split, Surface
+```
+
+## Development
+
+```bash
+uv run ruff check . && uv run basedpyright && uv run pytest
+```
+
+Architecture, conventions and gotchas: [`AGENTS.md`](AGENTS.md).

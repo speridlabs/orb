@@ -1,0 +1,67 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from orb.errors import ExportNotImplementedError
+from orb.types.output import OrbOutput
+
+PointCloudKind = Literal["full", "geometry", "sky", "full_no_edge", "geometry_no_edge", "hole_free"]
+EDGE_RTOL = 0.1
+
+
+def point_selection(out: OrbOutput, kind: PointCloudKind) -> torch.Tensor:
+    match kind:
+        case "full": return out.mask
+        case "geometry": return out.geometry_mask
+        case "sky": return out.sky_mask
+        case "full_no_edge": return out.mask & ~depth_edges(out.distance)
+        case "geometry_no_edge": return out.geometry_mask & ~depth_edges(out.distance)
+        case "hole_free": raise ExportNotImplementedError("hole_free")
+
+
+def depth_edges(distance: torch.Tensor, rtol: float = EDGE_RTOL) -> torch.Tensor:
+    padded = torch.cat([distance[:, -1:], distance, distance[:, :1]], dim=1)[None, None]
+    high = F.max_pool2d(padded, 3, stride=1, padding=(1, 0))[0, 0]
+    low = -F.max_pool2d(-padded, 3, stride=1, padding=(1, 0))[0, 0]
+    return (high - low) / distance.clamp_min(1e-6) > rtol
+
+
+def subsample(selection: torch.Tensor, budget: int | None, seed: int = 0) -> torch.Tensor:
+    if budget is None or int(selection.sum()) <= budget: return selection
+    index = torch.nonzero(selection.reshape(-1)).squeeze(1)
+    generator = torch.Generator().manual_seed(seed)
+    keep = index[torch.randperm(index.numel(), generator=generator)[:budget].to(index.device)]
+    out = torch.zeros_like(selection.reshape(-1))
+    out[keep] = True
+    return out.reshape(selection.shape)
+
+
+def write_ply(path: Path, points: torch.Tensor, colors: torch.Tensor, normals: torch.Tensor | None = None) -> int:
+    xyz = points.reshape(-1, 3).float().cpu().numpy()
+    rgb = (colors.reshape(-1, 3).clamp(0, 1) * 255).round().to(torch.uint8).cpu().numpy()
+    fields = [("x", "f4"), ("y", "f4"), ("z", "f4")]
+    if normals is not None: fields += [("nx", "f4"), ("ny", "f4"), ("nz", "f4")]
+    fields += [("red", "u1"), ("green", "u1"), ("blue", "u1")]
+    record = np.empty(len(xyz), dtype=fields)
+    record["x"], record["y"], record["z"] = xyz.T
+    if normals is not None: record["nx"], record["ny"], record["nz"] = normals.reshape(-1, 3).float().cpu().numpy().T
+    record["red"], record["green"], record["blue"] = rgb.T
+    header = "\n".join(
+        ["ply", "format binary_little_endian 1.0", f"element vertex {len(xyz)}"]
+        + [f"property {'uchar' if kind == 'u1' else 'float'} {name}" for name, kind in fields]
+        + ["end_header", ""]
+    )
+    with path.open("wb") as handle:
+        handle.write(header.encode("ascii"))
+        handle.write(record.tobytes())
+    return len(xyz)
+
+
+def export_pointcloud(out: OrbOutput, path: Path, kind: PointCloudKind = "geometry", budget: int | None = None) -> int:
+    selection = subsample(point_selection(out, kind), budget)
+    return write_ply(path, out.points[selection], out.rgb[selection], out.normal[selection])

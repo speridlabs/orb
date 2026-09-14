@@ -1,95 +1,70 @@
-[build-system]
-requires = ["setuptools>=61.0", "wheel"]
-build-backend = "setuptools.build_meta"
-
 [project]
 name = "orb"
-version = "0.1.0"
+version = "1.0.0"
+description = "Panorama in, metric depth / normals / points out"
 readme = "README.md"
-license = { text = "Apache-2.0" }
-description = "Orb: 360 depth estimation and reconstruction"
+requires-python = ">=3.12,<3.13"
 authors = [{ name = "Speridlabs", email = "contact@speridlabs.com" }]
 
-requires-python = ">=3.10,<3.15"
-
 dependencies = [
-    # ---- Core ML ----
-    # No CUDA-specific index here. Consumers choose via --extra-index-url at
-    # install time (see README); uv dev gets cu130 via [tool.uv.sources] below.
-    "torch>=2.4.0",
-    "torchvision>=0.19.0",
-    "torchaudio>=2.4.0",
-    "xformers>=0.0.30",
-
-    # ---- Diffusion / HF ----
-    "diffusers>=0.34.0",
-    "transformers>=4.51.0",
-    "accelerate>=1.6.0",
-    "huggingface-hub>=0.24.0",
-
-    # ---- UI / logging ----
-    "gradio>=5.49.0",
-    "gradio-client>=1.13.3",
-    "gradio-imageslider>=0.0.20",
-    "tensorboard>=2.18.0",
-
-    # ---- Utilities ----
-    "opencv-python>=4.11.0",
-    "omegaconf>=2.3.0",
-    "tabulate>=0.9.0",
-    "einops>=0.8.0",
-    "timm>=1.0.15",
-    "trimesh>=4.5.2",
-    "matplotlib>=3.9.0",
-    "plyfile>=1.0",
-    "scipy>=1.13",
-
-    # ---- utils3d ----
-    # No PyPI release, installed from git commit pin.
-    # Because of this direct-URL dep, orb is installed from a local clone
-    # (`pip install .` / `uv sync`) rather than from PyPI.
-    # Pin matches the one MoGe v2 transitively requires so uv's resolver
-    # doesn't see a direct-URL conflict for the same package.
-    "utils3d @ git+https://github.com/EasternJournalist/utils3d.git@3fab839f0be9931dac7c8488eb0e1600c236e183",
-
-    # ---- MoGe v2 (metric depth reference) ----
-    # Microsoft's MoGe v2 monocular geometry model. Used to recover metric
-    # scale from a front-view crop of the panorama. See orb/metric.py.
-    # Pinned to a known-good commit; bump as upstream stabilizes the API.
-    "moge @ git+https://github.com/microsoft/MoGe.git@07444410f1e33f402353b99d6ccd26bd31e469e8",
+  "torch==2.11.0",
+  "numpy>=1.26,<3",
+  "pillow>=10,<13",
+  "opencv-python-headless>=4.9,<5",
+  "moge @ git+https://github.com/microsoft/MoGe.git@74fbce054ebed49800de42d0ad0e83495065719a",
 ]
 
-[project.urls]
-Homepage   = "https://github.com/speridlabs/orb"
-Repository = "https://github.com/speridlabs/orb"
-Issues     = "https://github.com/speridlabs/orb/issues"
-
-# ---- PEP 735 dev-only group. Invisible to pip; read only by uv/hatch/pdm. ----
 [dependency-groups]
-dev = [
-    "ruff>=0.6",
-    "mypy>=1.11",
-    "pytest>=8",
-]
+dev = ["pytest>=8,<9", "ruff>=0.12", "basedpyright>=1.29", "scipy>=1.13", "psutil>=5"]
 
-# ---- uv-only sections. Pip silently ignores everything below. ----
+[project.scripts]
+orb-prefetch = "orb.prefetch:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["orb*"]
+
 [tool.uv]
-prerelease = "allow"
+required-version = ">=0.11,<0.12"
+environments = ["sys_platform == 'linux'"]
 
-# Dev default: cu130. To build against a different CUDA, change the URL below
-# to one of: .../cpu, .../cu121, .../cu124, .../cu128, .../cu130 and re-run
-# `uv sync`.
 [[tool.uv.index]]
-explicit = true
 name = "pytorch-cu130"
 url = "https://download.pytorch.org/whl/cu130"
+explicit = true
 
 [tool.uv.sources]
-torch       = [{ index = "pytorch-cu130" }]
-torchvision = [{ index = "pytorch-cu130" }]
-torchaudio  = [{ index = "pytorch-cu130" }]
-xformers    = [{ index = "pytorch-cu130" }]
+torch = [{ index = "pytorch-cu130" }]
 
-# ---- setuptools packaging ----
-[tool.setuptools]
-packages = ["orb", "orb.model", "orb.model.dinov2", "orb.colmap", "orb.utils"]
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+src = ["."]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "RET", "RUF", "PL", "ANN", "PT"]
+ignore = ["E701", "E702", "N812", "PLC0415", "PLR0913", "PLR2004", "ANN401", "RUF012"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ANN", "PLR"]
+"examples/**" = ["ANN", "T201"]
+"evals/**" = ["ANN", "T201", "PLR"]
+"orb/stages/fuse/lsmr.py" = ["N806", "PLR0915", "PLR0917"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.basedpyright]
+typeCheckingMode = "standard"
+pythonVersion = "3.12"
+include = ["orb", "tests", "examples", "evals"]
+exclude = ["**/__pycache__", "**/.venv", "data"]
+reportMissingTypeStubs = false
+reportMissingModuleSource = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers"]
