@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import torch
 import torch.nn.functional as F
+
+from typing import TYPE_CHECKING
 
 from orb.stages.base import Stage
 from orb.stages.depth.batching import run_microbatched
 from orb.stages.depth.loader import input_dtype, load_moge3
+
 from orb.types.views import Crops, Views
 
 if TYPE_CHECKING:

@@ -44,13 +44,13 @@ url      = "https://download.pytorch.org/whl/cu130"
 ### Call options
 
 ```python
-out = model(pano, max_size=2048, fusion_size=1024, sky_threshold=0.2)
+out = model(pano, max_size=4096, fusion_size=2048, sky_threshold=0.2)
 ```
 
 | argument | default | effect |
 |---|---|---|
-| `max_size` | 2048 | panorama width fed to MoGe-3 (crops follow: 512 px at 2048, 1024 px at 8192); output maps stay at the input resolution |
-| `fusion_size` | 1024 | width of the equirectangular solve grid |
+| `max_size` | 4096 | panorama width fed to MoGe-3 — only ever downscales (crops follow: 512 px at 2048, 1024 px at ≥ 4096); output maps stay at the input resolution |
+| `fusion_size` | 2048 | width of the equirectangular solve grid (capped at the panorama width) |
 | `sky_threshold` | 0.2 | pixels with surface probability below it are sky and placed on a far shell |
 
 Input may be a path, `PIL.Image`, `numpy` array, `torch.Tensor` (HWC or CHW, 0–1 or 0–255) or an `orb.Panorama`; width must be twice the height.

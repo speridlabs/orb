@@ -1,11 +1,12 @@
-import argparse
-import json
-from pathlib import Path
-
 import cv2
+import json
+import argparse
 import numpy as np
 
+from pathlib import Path
+
 from evals.helpers.straightness import bend_metrics
+
 from orb import Orb
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,8 +20,8 @@ type Run = tuple[int, int, int]
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tag", default="v1")
-    parser.add_argument("--max-size", type=int, default=2048)
-    parser.add_argument("--fusion-size", type=int, default=1024)
+    parser.add_argument("--max-size", type=int, default=4096)
+    parser.add_argument("--fusion-size", type=int, default=2048)
     parser.add_argument("--ids", nargs="*", default=None)
     args = parser.parse_args()
     model = Orb().cuda()

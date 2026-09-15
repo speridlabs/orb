@@ -1,7 +1,7 @@
+import torch
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spl
-import torch
 
 from orb.stages.fuse.lsmr import lsmr
 from orb.stages.fuse.operator import LeastSquares, gradient_x_block, gradient_y_block, laplacian_block

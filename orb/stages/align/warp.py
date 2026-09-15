@@ -4,6 +4,7 @@ import torch
 import torch.nn.functional as F
 
 from orb.stages.split.gnomonic import erp_directions
+
 from orb.types.rig import Rig
 from orb.types.views import Views
 
@@ -41,12 +42,16 @@ class ErpWarp:
 
     def log_distance(self, index: slice) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         uv, in_view = self.uv[index], self.in_view[index]
+        valid_source = self.views.valid[index, None].float()
         log_d = torch.log(self.views.distance[index].float().clamp_min(1e-12))
-        warped = sample_crops(log_d[:, None], uv, "bilinear")[:, 0]
-        valid = in_view & (sample_crops(self.views.valid[index, None].float(), uv, "nearest")[:, 0] > 0.5)
+        coverage = sample_crops(valid_source, uv, "bilinear")[:, 0]
+        warped = sample_crops(log_d[:, None] * valid_source, uv, "bilinear")[:, 0] / coverage.clamp_min(1e-3)
+        valid = in_view & (coverage > 0.5)
         warped = torch.where(valid, warped, torch.zeros_like(warped))
         return warped, valid, torch.where(valid, frustum_weight(uv), torch.zeros_like(warped))
 
     def normals(self, index: slice) -> torch.Tensor:
-        source = torch.nan_to_num(self.views.normal[index].float()).permute(0, 3, 1, 2)
-        return sample_crops(source, self.uv[index], "bilinear").permute(0, 2, 3, 1)
+        valid_source = self.views.valid[index, None].float()
+        source = torch.nan_to_num(self.views.normal[index].float()).permute(0, 3, 1, 2) * valid_source
+        coverage = sample_crops(valid_source, self.uv[index], "bilinear")
+        return (sample_crops(source, self.uv[index], "bilinear") / coverage.clamp_min(1e-3)).permute(0, 2, 3, 1)

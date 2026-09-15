@@ -1,12 +1,15 @@
+import torch
+import pytest
+
 from pathlib import Path
 
-import pytest
-import torch
-
 from orb.errors import ExportNotImplementedError
-from orb.io import ViewSet, export_mesh, export_to_colmap, save
+
 from orb.io.pointcloud import depth_edges, point_selection
+from orb.io import ViewSet, export_mesh, export_to_colmap, save
+
 from orb.stages.split import erp_directions
+
 from orb.types import OrbOutput
 
 

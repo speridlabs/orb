@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+import torch
+import numpy as np
+import torch.nn.functional as F
+
 from pathlib import Path
 from typing import Literal
 
-import numpy as np
-import torch
-import torch.nn.functional as F
-
 from orb.errors import ExportNotImplementedError
+
 from orb.types.output import OrbOutput
 
 PointCloudKind = Literal["full", "geometry", "sky", "full_no_edge", "geometry_no_edge", "hole_free"]
@@ -31,16 +32,6 @@ def depth_edges(distance: torch.Tensor, rtol: float = EDGE_RTOL) -> torch.Tensor
     return (high - low) / distance.clamp_min(1e-6) > rtol
 
 
-def subsample(selection: torch.Tensor, budget: int | None, seed: int = 0) -> torch.Tensor:
-    if budget is None or int(selection.sum()) <= budget: return selection
-    index = torch.nonzero(selection.reshape(-1)).squeeze(1)
-    generator = torch.Generator().manual_seed(seed)
-    keep = index[torch.randperm(index.numel(), generator=generator)[:budget].to(index.device)]
-    out = torch.zeros_like(selection.reshape(-1))
-    out[keep] = True
-    return out.reshape(selection.shape)
-
-
 def write_ply(path: Path, points: torch.Tensor, colors: torch.Tensor, normals: torch.Tensor | None = None) -> int:
     xyz = points.reshape(-1, 3).float().cpu().numpy()
     rgb = (colors.reshape(-1, 3).clamp(0, 1) * 255).round().to(torch.uint8).cpu().numpy()
@@ -62,6 +53,17 @@ def write_ply(path: Path, points: torch.Tensor, colors: torch.Tensor, normals: t
     return len(xyz)
 
 
+def select_points(out: OrbOutput, kind: PointCloudKind, budget: int | None, seed: int = 0) -> torch.Tensor:
+    selection = point_selection(out, kind)
+    if budget is None or int(selection.sum()) <= budget: return selection
+    index = torch.nonzero(selection.reshape(-1)).squeeze(1)
+    generator = torch.Generator().manual_seed(seed)
+    keep = index[torch.randperm(index.numel(), generator=generator)[:budget].to(index.device)]
+    kept = torch.zeros_like(selection.reshape(-1))
+    kept[keep] = True
+    return kept.reshape(selection.shape)
+
+
 def export_pointcloud(out: OrbOutput, path: Path, kind: PointCloudKind = "geometry", budget: int | None = None) -> int:
-    selection = subsample(point_selection(out, kind), budget)
+    selection = select_points(out, kind, budget)
     return write_ply(path, out.points[selection], out.rgb[selection], out.normal[selection])

@@ -1,23 +1,22 @@
 from __future__ import annotations
 
 import time
-
 import torch
 
-from orb.stages.align import ScaleAlign
 from orb.stages.base import Stage
 from orb.stages.depth import MoGe3
 from orb.stages.fuse import Fusion
-from orb.stages.sky import SKY_THRESHOLD, Sky
 from orb.stages.split import Split
 from orb.stages.surface import Surface
+from orb.stages.align import ScaleAlign
+from orb.stages.sky import SKY_THRESHOLD, Sky
+
 from orb.types.output import OrbOutput
-from orb.types.panorama import Panorama, PanoramaLike
 from orb.types.views import FusedScene
+from orb.types.panorama import Panorama, PanoramaLike
 
-MAX_SIZE = 2048
-FUSION_SIZE = 1024
-
+MAX_SIZE = 4096
+FUSION_SIZE = 2048
 
 class Orb(Stage[PanoramaLike, OrbOutput]):
     def __init__(self) -> None:

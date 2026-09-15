@@ -1,12 +1,13 @@
-import json
+import cv2
 import sys
+import json
+import torch
+import numpy as np
+
 from pathlib import Path
 
-import cv2
-import numpy as np
-import torch
-
 from orb.io.pointcloud import depth_edges, write_ply
+
 from orb.stages.split.gnomonic import erp_directions
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,9 +25,12 @@ def main() -> None:
     scenes: dict[str, dict[str, object]] = {}
     for scene_dir in sorted(p for p in OUT.iterdir() if (p / "meta").is_dir()):
         configs: dict[str, dict[str, object]] = {}
-        for meta_path in sorted((scene_dir / "meta").glob("*.json")):
+        for meta_path in sorted((scene_dir / "meta").glob("*.json"), key=config_rank):
             cfg = meta_path.stem
-            entry: dict[str, object] = {"meta": json.loads(meta_path.read_text())}
+            if not is_listed(cfg): continue
+            meta = json.loads(meta_path.read_text())
+            description = CONFIGS.get(cfg, meta.get("description", f"earlier version of final ({cfg})"))
+            entry: dict[str, object] = {"meta": meta, "description": description}
             for key, ext in (("depth", "png"), ("depth_raw", "tiff"), ("normal", "png"), ("sky", "png")):
                 path = scene_dir / key / f"{cfg}.{ext}"
                 if path.exists(): entry[key] = rel(path)
@@ -38,6 +42,31 @@ def main() -> None:
         print(f"{scene_dir.name}: {len(configs)} configs")
     (VIEWER / "manifest.json").write_text(json.dumps({"scenes": scenes}, indent=1))
     print(f"wrote {rel(VIEWER / 'manifest.json')} ({len(scenes)} scenes)")
+
+
+CONFIGS = {
+    "final": "ours, current (v3): MoGe-3 (3 refine steps) on 42 crops, per-view scale alignment, fusion with "
+             "vertical-only normal rows (w=10), sky = MoGe mask < 0.2 + component filter",
+    "final_nonormals": "v2 WITHOUT any normal rows. Flat clean walls, but poles/door frames/torii bow more",
+    "final_normals_smooth": "v2 with MoGe normals averaged over 31 px before the (x+y) normal rows",
+    "moge3_s3_base": "MoGe-3 (3 refine steps) + plain HY-World fusion: no alignment, no normals, no fidelity. "
+                     "Same depth network as final -> shows what our fusion stack adds",
+    "moge3_base": "MoGe-3 base network (0 refine steps) + plain HY-World fusion",
+    "moge2_base": "MoGe-2 ViT-L + plain HY-World fusion = the standard 'MoGe panorama' everyone uses",
+    "orig": "previous ORB (one SphereViT network on the whole panorama, commit 2b97ea8), metric via MoGe-2 front crop",
+}
+
+
+def config_rank(meta_path: Path) -> tuple[int, str]:
+    name = meta_path.stem
+    if name in CONFIGS: return (list(CONFIGS).index(name), name)
+    if name.startswith("final_v") and name[7:].isdigit(): return (len(CONFIGS), f"{1000 - int(name[7:]):04d}")
+    if name.startswith("x_rig_"): return (len(CONFIGS) + 1, name)
+    return (len(CONFIGS) + 2, name)
+
+
+def is_listed(name: str) -> bool:
+    return name in CONFIGS or name.startswith("x_rig_") or (name.startswith("final_v") and name[7:].isdigit())
 
 
 def build_clouds(scene_dir: Path, cfg: str, depth_raw: Path) -> dict[str, str]:

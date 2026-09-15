@@ -1,5 +1,5 @@
-import json
 import sys
+import json
 import time
 
 T0 = time.perf_counter()

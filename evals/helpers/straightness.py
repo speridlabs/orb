@@ -1,10 +1,10 @@
-import argparse
-import json
-from dataclasses import dataclass
-from pathlib import Path
-
 import cv2
+import json
+import argparse
 import numpy as np
+
+from pathlib import Path
+from dataclasses import dataclass
 
 ROOT = Path(__file__).resolve().parents[2]
 COLUMNS = json.loads((ROOT / "evals" / "helpers" / "columns.json").read_text())

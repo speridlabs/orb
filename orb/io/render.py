@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import torch
 import torch.nn.functional as F
 
-from orb.stages.split.gnomonic import erp_pixel_grids, pixel_centers, sample_panorama
+from dataclasses import dataclass
+
 from orb.stages.split.rig import icosphere_rig
-from orb.types.output import OrbOutput
+from orb.stages.split.gnomonic import erp_pixel_grids, pixel_centers, sample_panorama
+
 from orb.types.rig import Rig
+from orb.types.output import OrbOutput
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,8 +55,8 @@ def render_views(out: OrbOutput, views: ViewSet) -> tuple[Rig, list[RenderedView
 def _sample_nearest(source: torch.Tensor, grids: torch.Tensor, width: int) -> torch.Tensor:
     height = source.shape[-2]
     tiled = torch.cat([source, source, source], dim=-1)[None].expand(grids.shape[0], -1, -1, -1)
-    gx = (grids[..., 0] + width) / (3 * width - 1) * 2 - 1
-    gy = grids[..., 1] / (height - 1) * 2 - 1
+    gx = (grids[..., 0] - 0.5 + width) / (3 * width - 1) * 2 - 1
+    gy = (grids[..., 1] - 0.5) / (height - 1) * 2 - 1
     grid = torch.stack([gx, gy], dim=-1)
     return F.grid_sample(tiled, grid, mode="nearest", padding_mode="border", align_corners=True)
 

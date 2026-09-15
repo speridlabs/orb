@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-
 import torch
+
+from collections.abc import Callable
 
 
 def lsmr(matvec: Callable[[torch.Tensor], torch.Tensor], rmatvec: Callable[[torch.Tensor], torch.Tensor],

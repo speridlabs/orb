@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 import cv2
-import numpy as np
 import torch
+import numpy as np
+
+from pathlib import Path
 
 
 def write_rgb(path: Path, rgb: torch.Tensor) -> None:

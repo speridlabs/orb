@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from pathlib import Path
-
-import numpy as np
 import torch
+import numpy as np
 import torch.nn.functional as F
+
 from PIL import Image
+from pathlib import Path
+from dataclasses import dataclass
 
 from orb.errors import InvalidPanoramaError, UnsupportedInputError
 

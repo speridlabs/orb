@@ -1,6 +1,5 @@
-import sys
-
 import orb
+import sys
 
 
 def main(panorama: str, out: str = "results/orb") -> None:

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import torch
 
-from orb.stages.align.warp import ErpWarp
 from orb.stages.base import Stage
+from orb.stages.align.warp import ErpWarp
+
 from orb.types.views import Views
 
 GRID = (512, 256)

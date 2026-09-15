@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 import math
-
 import torch
 import torch.nn.functional as F
 
 from orb.stages.base import Stage
 from orb.stages.split.rig import icosphere_rig
-from orb.types.panorama import Panorama
+
 from orb.types.rig import Rig
 from orb.types.views import Crops
+from orb.types.panorama import Panorama
 
 CROP_MIN, CROP_MAX = 256, 1024
 
@@ -47,8 +47,8 @@ def erp_pixel_grids(rig: Rig, crop: int, height: int, width: int) -> torch.Tenso
 def sample_panorama(chw: torch.Tensor, grids: torch.Tensor) -> torch.Tensor:
     _, height, width = chw.shape
     tiled = torch.cat([chw, chw, chw], dim=-1)[None].expand(grids.shape[0], -1, -1, -1)
-    gx = (grids[..., 0] + width) / (3 * width - 1) * 2 - 1
-    gy = grids[..., 1] / (height - 1) * 2 - 1
+    gx = (grids[..., 0] - 0.5 + width) / (3 * width - 1) * 2 - 1
+    gy = (grids[..., 1] - 0.5) / (height - 1) * 2 - 1
     grid = torch.stack([gx, gy], dim=-1)
     return F.grid_sample(tiled, grid, mode="bilinear", padding_mode="border", align_corners=True)
 

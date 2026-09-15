@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-
 import torch
+
+from collections.abc import Callable
 
 MAX_BATCH = 16
 VRAM_FRACTION = 0.6

@@ -1,8 +1,9 @@
-import numpy as np
-import pytest
 import torch
+import pytest
+import numpy as np
 
 from orb.errors import InvalidPanoramaError, UnsupportedInputError
+
 from orb.types import Panorama
 
 

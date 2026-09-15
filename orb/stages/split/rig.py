@@ -6,7 +6,6 @@ from orb.types.rig import Rig
 
 ICOSPHERE_LEVELS = {12: 0, 42: 1, 162: 2, 642: 3}
 
-
 def icosphere_rig(views: int = 42, fov_deg: float = 90.0) -> Rig:
     return Rig.look_at(icosphere_vertices(ICOSPHERE_LEVELS[views]), fov_deg)
 

@@ -1,15 +1,16 @@
 from __future__ import annotations
 
+import torch
 import struct
+import numpy as np
+
 from pathlib import Path
 
-import numpy as np
-import torch
-
-from orb.io.pointcloud import PointCloudKind, point_selection, subsample
 from orb.io.render import ViewSet
-from orb.types.output import OrbOutput
+from orb.io.pointcloud import PointCloudKind, select_points
+
 from orb.types.rig import Rig
+from orb.types.output import OrbOutput
 
 PINHOLE = 1
 
@@ -28,7 +29,7 @@ def export_to_colmap(
     size = views.resolve_size(out.width)
     write_cameras(root / "cameras.bin", rig, size)
     write_images(root / "images.bin", rig)
-    selection = subsample(point_selection(out, pointcloud), budget)
+    selection = select_points(out, pointcloud, budget)
     write_points(root / "points3D.bin", out.points[selection], out.rgb[selection])
     return root
 

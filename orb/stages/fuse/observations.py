@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import torch
 
+from dataclasses import dataclass
+
 from orb.stages.align.warp import ErpWarp
+
 from orb.types.views import Views
 
 VIEW_CHUNK = 8
@@ -41,8 +42,8 @@ def accumulate(views: Views, width: int, height: int, with_normals: bool) -> Obs
         acc.valid |= valid.any(0)
         _accumulate_derivatives(acc, log_d, weight)
         if with_normals:
-            acc.normal += (warp.normals(index) * valid[..., None]).sum(0)
-            normal_weight += valid.float().sum(0)
+            acc.normal += (warp.normals(index) * weight[..., None]).sum(0)
+            normal_weight += weight.sum(0)
     acc.gx = acc.gx / acc.gx_weight.clamp_min(1e-3)
     acc.gy = acc.gy / acc.gy_weight.clamp_min(1e-3)
     acc.laplacian = acc.laplacian / acc.laplacian_weight.clamp_min(1e-3)

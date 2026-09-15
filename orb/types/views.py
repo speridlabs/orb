@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-
 import torch
 
-from orb.types.panorama import Panorama
+from dataclasses import dataclass, replace
+
 from orb.types.rig import Rig
+from orb.types.panorama import Panorama
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,16 +56,14 @@ class Views:
 class SkyMask:
     probability: torch.Tensor
     threshold: float
-
-    @property
-    def mask(self) -> torch.Tensor:
-        return self.probability < self.threshold
+    mask: torch.Tensor
 
 
 @dataclass(frozen=True, slots=True)
 class FusedDistance:
     distance: torch.Tensor
     valid: torch.Tensor
+    iterations: int = 0
 
 
 @dataclass(frozen=True, slots=True)

@@ -10,3 +10,4 @@ dist/
 .codegraph/
 .omo/
 .env
+.playwright-mcp/

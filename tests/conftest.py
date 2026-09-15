@@ -1,5 +1,5 @@
-import pytest
 import torch
+import pytest
 
 from orb.types import Panorama
 

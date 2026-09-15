@@ -14,16 +14,17 @@ orb/
 │   ├── depth/          # Crops → Views          MoGe-3 ViT-L (3 refine steps, bf16 encoder, VRAM-adaptive batch)
 │   ├── sky/            # Panorama → SkyMask     MoGe-3 surface probability on the panorama, threshold 0.2, far shell
 │   ├── align/          # Views → Views          joint per-view log-scale (Huber IRLS) + crops↔ERP warp shared with fuse
-│   ├── fuse/           # Views → FusedDistance  gradient/Laplacian/fidelity/vertical-normal least squares, torch LSMR
+│   ├── fuse/           # Views → FusedDistance  gradient/Laplacian/fidelity + vertical-only normal rows, torch LSMR
 │   └── surface/        # FusedScene → OrbOutput upsample, sky shell, nadir smoothing, rays, points, normals
 ├── io/                 # save(), export_to_colmap(), point clouds, perspective renders; mesh raises
 └── prefetch.py         # orb-prefetch: weights into the HF cache + first-run kernel compile
-tools/                  # dev scripts on data/ (benchmarks, straightness, viewer manifest) — not part of the package
+evals/                  # results (*.json), KNOWLEDGE.md, helpers/ (benchmarks, GT eval, straightness, viewer manifest), competitors/
+scripts/                # repo maintenance (sort_imports.py)
 tests/                  # CPU-only, synthetic inputs
 data/                   # untracked: panos, outputs, viewer, caches, legacy notes (INFO.md), old code
 ```
 
-Data flow: `Split → MoGe3 → (Sky) → ScaleAlign → Fusion → Surface`. `Orb.forward(x, max_size=2048, fusion_size=1024, sky_threshold=0.2)` are the only knobs; everything else is a module constant, decided by A/B in the viewer and recorded in `data/legacy/INFO.md`.
+Data flow: `Split → MoGe3 → (Sky) → ScaleAlign → Fusion → Surface`. `Orb.forward(x, max_size=4096, fusion_size=2048, sky_threshold=0.2)` are the only knobs; everything else is a module constant, decided by A/B in the viewer and recorded in `data/legacy/INFO.md`.
 
 ## Design contract
 
@@ -41,23 +42,26 @@ Data flow: `Split → MoGe3 → (Sky) → ScaleAlign → Fusion → Surface`. `O
 - Single-line `if cond: return x` / `if cond: raise E(...)` is house style (E701 ignored). `ruff format` is not a gate; `ruff check` and `basedpyright` are.
 - No `Any`, no `cast`, no `# type: ignore`. If the type does not fit, fix the design.
 - Explicit imports; `__init__.py` re-exports with `__all__`; no wildcards.
+- **Imports are pyramid-sorted by line length, not alphabetically** (ruff's isort rule is off). Blocks in this order, one blank line between them: `from __future__`; `import x` lines; `from x import` lines for external packages; then one block per `orb.<subpackage>` (alphabetical), each block shortest line first. `uv run python scripts/sort_imports.py` applies it to every file (`--check` in CI).
 - Python 3.12, `type` aliases, `class Stage[In, Out]` generics, `from __future__ import annotations`.
 
 ## How to work here
 
-- **Nothing quality-related changes without a before/after the user can look at.** Run `tools/bench_panos.py --tag <name>` on `data/panos`, regenerate `tools/viewer_manifest.py`, and point the user at the viewer (`python -m http.server 8000` inside `data/`, then `http://localhost:8000/viewer/`). `tools/straightness.py` gives the bend metric on annotated verticals.
+- **Nothing quality-related changes without a before/after the user can look at.** Run `evals/helpers/bench_panos.py --tag <name>` on `data/panos`, regenerate `evals/helpers/viewer_manifest.py`, and point the user at the viewer (`python -m http.server 8000` inside `data/`, then `http://localhost:8000/viewer/`). `evals/helpers/straightness.py` gives the bend metric on annotated verticals; `evals/helpers/panoinfinigen.py` the GT metrics. Result JSONs live in `evals/`, the lessons in `evals/KNOWLEDGE.md`.
 - When asking the user to decide, give a status table (implemented / testing / pending) and the numbers.
 - Every measured result goes into `data/legacy/INFO.md` (decisions, timings, what was dropped and why). It is the memory across sessions.
 - Benchmarks and caches never enter git: everything under `data/` is ignored.
+- GPU jobs run on the persistent RunPod H100 described in `data/pod.json` / `data/experiments/pod_configs/POD.md` (reuse it; never create or delete pods; the local RTX 5070 is for smoke tests only).
 - Use `uv`; never install into the system Python. The single venv is `.venv` (Python 3.12, torch 2.11 cu130).
 
 ## Gotchas
 
 - **MoGe-3 mask head is the sky detector.** Its output is "probability that a finite surface exists"; sky is `probability < 0.2` on a 1024×512 pass over the whole panorama. It misses painted/hazy sky and sky behind windows (see INFO.md §5 for the comparison against EoMT/skyseg/MoGe-2 — EoMT was better there but costs 1.3 GB; the user chose MoGe-3).
-- **Verticals bow per view.** MoGe bends elongated verticals along the ray and no cross-view fusion can fix it (all views share the centre). The vertical-only, snapped normal rows in `stages/fuse/normals.py` are the lever (bend 1.53 % → 0.81 % on GT). Do not turn them into all-surface normals — it curves floors and stairs.
+- **Verticals bow per view.** MoGe bends elongated verticals along the ray and no cross-view fusion can fix it (all views share the centre). The snapped normal rows in `stages/fuse/normals.py` are the lever (bend 1.53 % → 0.81 % on GT). They are **vertical-direction only** (v3, user decision 2026-09-15): the horizontal rows copied MoGe's noisy wall azimuth into the depth as stripes. Do not turn them into all-surface normals — it curves floors and stairs.
 - **Never clamp valid geometry to the sky radius.** The shell radius is 3× the 0.999-quantile of geometry; only sky/invalid pixels and pixels beyond 10× radius get it.
 - **LSMR stops on `test1 <= rtol`** (`normr / normb`), as scipy does. Using the documented `t1` stops 5× too early.
 - **Float64 is 1/64 rate on consumer GPUs.** Row operations run in float32; only the 42×42 alignment solve is float64.
+- **Memory fallbacks must be adaptive, never a fixed cost.** Anything chunked for small cards (MoGe batch size, normal row bands) sizes itself from free VRAM at run time and runs in one shot on large GPUs. A constant chunk size that slows an H100 to fit an 8 GB laptop is a bug.
 - **Keep the ViewSet off the GPU after fusion** on 8 GB cards: the 8K output maps need the headroom.
 - `Panorama.parse` insists on `W == 2H`. `torch.from_numpy` on PIL arrays needs a writable copy.
 - **Downscale the panorama with bilinear, not area.** MoGe-3 loses accuracy on the anti-aliased image (GT aligned AbsRel 4.01 → 3.76 %, bend 1.58 → 1.25 % on 6 scenes). The pipeline is otherwise bit-deterministic run to run.
@@ -68,8 +72,10 @@ Data flow: `Split → MoGe3 → (Sky) → ScaleAlign → Fusion → Surface`. `O
 uv sync --dev
 uv run ruff check . && uv run basedpyright && uv run pytest
 uv run python examples/simple.py data/panos/china.png data/results/china
-uv run python tools/bench_panos.py --tag v1            # all panos, default config → data/out, data/results
-uv run python tools/bench_panos.py --tag v1_4k --max-size 4096 --fusion-size 2048
-uv run python tools/straightness.py china inca cozy white --configs v1 final
-uv run python tools/viewer_manifest.py
+uv run python evals/helpers/bench_panos.py --tag FINAL        # all panos, default config → data/out, data/results
+uv run python evals/helpers/bench_panos.py --tag v1_2k --max-size 2048 --fusion-size 1024
+uv run python -m evals.helpers.panoinfinigen --tag FINAL        # GT metrics on the 24 PanoInfinigen scenes
+uv run python evals/helpers/straightness.py china inca cozy white --configs FINAL v1_2k
+uv run python evals/helpers/viewer_manifest.py
+uv run python scripts/sort_imports.py --check
 ```
