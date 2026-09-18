@@ -1,6 +1,7 @@
-# Orb
+# Orb: Omni-directional Reconstruction Backbone
 
-One panorama in; metric distance, normals, points and a sky mask out.
+Recover the grain fined geometry from a single panorama.
+Panorama in; metric distance, normals, points and a sky mask out.
 
 ```python
 import orb
@@ -12,7 +13,7 @@ orb.save(out, "results/room")           # pano maps + 12 perspective views + poi
 orb.export_to_colmap(out, "results/room")   # + colmap/0/{cameras,images,points3D}.bin
 ```
 
-`Orb` is a `torch.nn.Module`: `.cuda()`, `.eval()`, `.load()` / `.unload()` (weights ↔ VRAM). The only weights are MoGe-3's single `model.pt` (1.3 GB): `Orb()` fetches it from the HF hub cache, `Orb.from_pretrained("/models/moge3.pt")` loads a local copy (cold pods: `orb-prefetch /models/moge3.pt` writes it once). The pipeline splits the panorama into 42 gnomonic views, runs [MoGe-3](https://github.com/microsoft/MoGe) on each, aligns the views to a common scale and fuses them into one equirectangular distance map with a least-squares solve on the GPU. Sky comes from MoGe-3's surface-probability head on the whole panorama.
+`Orb` splits the panorama into 42 gnomonic views, runs [MoGe-3](https://github.com/microsoft/MoGe) on each, aligns the views to a common scale and fuses them into one equirectangular distance map with a least-squares solve on the GPU. Sky comes from MoGe-3's surface-probability head on the whole panorama.
 
 ## Install
 
