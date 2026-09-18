@@ -13,7 +13,11 @@ orb.save(out, "results/room")           # pano maps + 12 perspective views + poi
 orb.export_to_colmap(out, "results/room")   # + colmap/0/{cameras,images,points3D}.bin
 ```
 
-`Orb` splits the panorama into 42 gnomonic views, runs [MoGe-3](https://github.com/microsoft/MoGe) on each, aligns the views to a common scale and fuses them into one equirectangular distance map with a least-squares solve on the GPU. Sky comes from MoGe-3's surface-probability head on the whole panorama.
+
+
+https://github.com/user-attachments/assets/3f38dad3-02ed-4167-9a1f-0f3e3d5b8267
+
+
 
 ## Install
 
