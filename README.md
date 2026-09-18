@@ -28,7 +28,7 @@ Pin in your project's `pyproject.toml`:
 
 ```toml
 [project]
-dependencies = ["torch==2.11.0", "orb @ git+https://github.com/speridlabs/orb.git"]
+dependencies = ["torch==2.11.0", "orb @ git+https://github.com/speridlabs/orb.git@d7aeee1"]   # pin a commit
 
 [tool.uv.sources]
 torch = { index = "pytorch-cu130" }
