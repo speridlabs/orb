@@ -3,6 +3,8 @@ from __future__ import annotations
 import time
 import torch
 
+from pathlib import Path
+
 from orb.stages.base import Stage
 from orb.stages.depth import MoGe3
 from orb.stages.fuse import Fusion
@@ -10,23 +12,28 @@ from orb.stages.split import Split
 from orb.stages.surface import Surface
 from orb.stages.align import ScaleAlign
 from orb.stages.sky import SKY_THRESHOLD, Sky
+from orb.stages.depth.loader import CHECKPOINT
 
 from orb.types.output import OrbOutput
-from orb.types.views import FusedScene
+from orb.types.views import FusedScene, SkyMask
 from orb.types.panorama import Panorama, PanoramaLike
 
 MAX_SIZE = 4096
 FUSION_SIZE = 2048
 
 class Orb(Stage[PanoramaLike, OrbOutput]):
-    def __init__(self) -> None:
+    def __init__(self, weights: str | Path = CHECKPOINT) -> None:
         super().__init__()
         self.split = Split()
-        self.depth = MoGe3()
+        self.depth = MoGe3(checkpoint=weights)
         self.sky = Sky(self.depth)
         self.align = ScaleAlign()
         self.fuse = Fusion()
         self.surface = Surface()
+
+    @classmethod
+    def from_pretrained(cls, weights: str | Path) -> Orb:
+        return cls(weights)
 
     @property
     def device(self) -> torch.device:
@@ -37,6 +44,11 @@ class Orb(Stage[PanoramaLike, OrbOutput]):
 
     def unload(self) -> None:
         self.depth.unload()
+
+    @torch.inference_mode()
+    def sky_mask(self, x: PanoramaLike, max_size: int = MAX_SIZE, sky_threshold: float = SKY_THRESHOLD) -> SkyMask:
+        panorama = Panorama.parse(x, self.device).limit(max_size)
+        return self.sky(panorama, threshold=sky_threshold)
 
     @torch.inference_mode()
     def forward(

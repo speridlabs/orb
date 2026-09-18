@@ -12,7 +12,7 @@ orb.save(out, "results/room")           # pano maps + 12 perspective views + poi
 orb.export_to_colmap(out, "results/room")   # + colmap/0/{cameras,images,points3D}.bin
 ```
 
-`Orb` is a `torch.nn.Module`: `.cuda()`, `.eval()`, `.load()` / `.unload()` (weights ↔ VRAM). The pipeline splits the panorama into 42 gnomonic views, runs [MoGe-3](https://github.com/microsoft/MoGe) on each, aligns the views to a common scale and fuses them into one equirectangular distance map with a least-squares solve on the GPU. Sky comes from MoGe-3's surface-probability head on the whole panorama.
+`Orb` is a `torch.nn.Module`: `.cuda()`, `.eval()`, `.load()` / `.unload()` (weights ↔ VRAM). The only weights are MoGe-3's single `model.pt` (1.3 GB): `Orb()` fetches it from the HF hub cache, `Orb.from_pretrained("/models/moge3.pt")` loads a local copy (cold pods: `orb-prefetch /models/moge3.pt` writes it once). The pipeline splits the panorama into 42 gnomonic views, runs [MoGe-3](https://github.com/microsoft/MoGe) on each, aligns the views to a common scale and fuses them into one equirectangular distance map with a least-squares solve on the GPU. Sky comes from MoGe-3's surface-probability head on the whole panorama.
 
 ## Install
 
@@ -54,6 +54,12 @@ out = model(pano, max_size=4096, fusion_size=2048, sky_threshold=0.2)
 | `sky_threshold` | 0.2 | pixels with surface probability below it are sky and placed on a far shell |
 
 Input may be a path, `PIL.Image`, `numpy` array, `torch.Tensor` (HWC or CHW, 0–1 or 0–255) or an `orb.Panorama`; width must be twice the height.
+
+Sky only (two light MoGe-3 passes on the panorama, ~0.3 s, no per-view depth):
+
+```python
+sky = model.sky_mask(pano)          # SkyMask: .mask (H, W) bool, .probability (H, W), .threshold
+```
 
 ### Save and export
 

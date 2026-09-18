@@ -7,8 +7,11 @@ import torch.nn.functional as F
 from PIL import Image
 from pathlib import Path
 from dataclasses import dataclass
+from torchvision.io import ImageReadMode, decode_jpeg, read_file
 
 from orb.errors import InvalidPanoramaError, UnsupportedInputError
+
+JPEG_SUFFIXES = {".jpg", ".jpeg"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,7 +41,7 @@ class Panorama:
     @staticmethod
     def parse(source: object, device: torch.device | str) -> Panorama:
         if isinstance(source, Panorama): return Panorama(source.rgb.to(device))
-        return Panorama(_to_rgb_tensor(source).to(device))
+        return Panorama(_to_rgb_tensor(source, torch.device(device)).to(device))
 
     def limit(self, max_width: int) -> Panorama:
         return self if self.width <= max_width else self.resized(max_width)
@@ -55,12 +58,20 @@ class Panorama:
 type PanoramaLike = Panorama | str | Path | Image.Image | np.ndarray | torch.Tensor
 
 
-def _to_rgb_tensor(source: object) -> torch.Tensor:
-    if isinstance(source, str | Path): return _from_array(np.asarray(Image.open(source).convert("RGB")))
+def _to_rgb_tensor(source: object, device: torch.device) -> torch.Tensor:
+    if isinstance(source, str | Path): return _from_file(Path(source), device)
     if isinstance(source, Image.Image): return _from_array(np.asarray(source.convert("RGB")))
     if isinstance(source, np.ndarray): return _from_array(source)
     if isinstance(source, torch.Tensor): return _from_tensor(source)
     raise UnsupportedInputError(type(source))
+
+
+def _from_file(path: Path, device: torch.device) -> torch.Tensor:
+    if path.suffix.lower() in JPEG_SUFFIXES and device.type == "cuda":
+        decoded = decode_jpeg(read_file(str(path)), mode=ImageReadMode.RGB, device=device)
+        chw = decoded[0] if isinstance(decoded, list) else decoded
+        return chw.permute(1, 2, 0).float() / 255.0
+    return _from_array(np.asarray(Image.open(path).convert("RGB")))
 
 
 def _from_array(array: np.ndarray) -> torch.Tensor:

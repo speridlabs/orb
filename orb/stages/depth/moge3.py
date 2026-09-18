@@ -3,11 +3,12 @@ from __future__ import annotations
 import torch
 import torch.nn.functional as F
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from orb.stages.base import Stage
 from orb.stages.depth.batching import run_microbatched
-from orb.stages.depth.loader import input_dtype, load_moge3
+from orb.stages.depth.loader import CHECKPOINT, input_dtype, load_moge3
 
 from orb.types.views import Crops, Views
 
@@ -20,9 +21,10 @@ SKY_PASS_WIDTH = 1024
 
 
 class MoGe3(Stage[Crops, Views]):
-    def __init__(self, refine_steps: int = REFINE_STEPS) -> None:
+    def __init__(self, refine_steps: int = REFINE_STEPS, checkpoint: str | Path = CHECKPOINT) -> None:
         super().__init__()
         self.refine_steps = refine_steps
+        self.checkpoint = str(checkpoint)
         self.batch_size: int | None = None
         self.model: MoGeModel | None = None
         self.anchor: torch.Tensor
@@ -33,7 +35,7 @@ class MoGe3(Stage[Crops, Views]):
         return self.anchor.device
 
     def load(self) -> None:
-        if self.model is None: self.model = load_moge3(self.device)
+        if self.model is None: self.model = load_moge3(self.device, self.checkpoint)
 
     def unload(self) -> None:
         self.model = None

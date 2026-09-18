@@ -12,7 +12,7 @@ orb/
 ├── stages/             # every block is Stage[In, Out](nn.Module) with load()/unload()
 │   ├── split/          # Panorama → Crops       icosphere-42 rig, gnomonic crops, ERP ray math
 │   ├── depth/          # Crops → Views          MoGe-3 ViT-L (3 refine steps, bf16 encoder, VRAM-adaptive batch)
-│   ├── sky/            # Panorama → SkyMask     MoGe-3 surface probability on the panorama, threshold 0.2, far shell
+│   ├── sky/            # Panorama → SkyMask     MoGe-3 surface probability on the panorama (+ poles-rotated pass for the nadir cap), threshold 0.2, far shell
 │   ├── align/          # Views → Views          joint per-view log-scale (Huber IRLS) + crops↔ERP warp shared with fuse
 │   ├── fuse/           # Views → FusedDistance  gradient/Laplacian/fidelity + vertical-only normal rows, torch LSMR
 │   └── surface/        # FusedScene → OrbOutput upsample, sky shell, nadir smoothing, rays, points, normals
@@ -56,7 +56,7 @@ Data flow: `Split → MoGe3 → (Sky) → ScaleAlign → Fusion → Surface`. `O
 
 ## Gotchas
 
-- **MoGe-3 mask head is the sky detector.** Its output is "probability that a finite surface exists"; sky is `probability < 0.2` on a 1024×512 pass over the whole panorama. It misses painted/hazy sky and sky behind windows (see INFO.md §5 for the comparison against EoMT/skyseg/MoGe-2 — EoMT was better there but costs 1.3 GB; the user chose MoGe-3).
+- **MoGe-3 mask head is the sky detector.** Its output is "probability that a finite surface exists"; sky is `probability < 0.2` on a 1024×512 pass over the whole panorama. The ERP is degenerate at the poles and MoGe calls the smeared nadir floor "no surface", so the bottom cap (72°–80° below the horizon) takes its probability from a second pass on the panorama with the poles rotated to the horizon (`stages/sky/nadir.py`). Do not use the rotated pass elsewhere: MoGe only recognises painted/cartoon sky when it sits at the top of the image. It misses painted/hazy sky and sky behind windows (see INFO.md §5 for the comparison against EoMT/skyseg/MoGe-2 — EoMT was better there but costs 1.3 GB; the user chose MoGe-3).
 - **Verticals bow per view.** MoGe bends elongated verticals along the ray and no cross-view fusion can fix it (all views share the centre). The snapped normal rows in `stages/fuse/normals.py` are the lever (bend 1.53 % → 0.81 % on GT). They are **vertical-direction only** (v3, user decision 2026-09-15): the horizontal rows copied MoGe's noisy wall azimuth into the depth as stripes. Do not turn them into all-surface normals — it curves floors and stairs.
 - **Never clamp valid geometry to the sky radius.** The shell radius is 3× the 0.999-quantile of geometry; only sky/invalid pixels and pixels beyond 10× radius get it.
 - **LSMR stops on `test1 <= rtol`** (`normr / normb`), as scipy does. Using the documented `t1` stops 5× too early.
