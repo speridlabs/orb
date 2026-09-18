@@ -1,6 +1,6 @@
 # Orb: Omni-directional Reconstruction Backbone
 
-Recover the grain fined geometry from a single panorama.
+Orb recovers geometry from a single panorama.
 Panorama in; metric distance, normals, points and a sky mask out.
 
 ```python
