@@ -29,7 +29,7 @@ class Surface(Stage[FusedScene, OrbOutput]):
             "fusion_size": tuple(fused.distance.shape), "sky_threshold": sky.threshold,
             "lsmr_iterations": fused.iterations,
         }
-        return OrbOutput(panorama.rgb, distance, normal, mask, sky_mask, meta)
+        return OrbOutput(rgb=panorama.rgb, distance=distance, normal=normal, mask=mask, sky_mask=sky_mask, meta=meta)
 
 
 def points_to_normals(points: torch.Tensor, mask: torch.Tensor, rays: torch.Tensor) -> torch.Tensor:

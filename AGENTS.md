@@ -32,7 +32,7 @@ Data flow: `Split → MoGe3 → (Sky) → ScaleAlign → Fusion → Surface`. `O
 2. **Constants over config objects.** A tuned value is a module-level constant next to the code that uses it. It becomes a call argument only when the user asked for it (`max_size`, `fusion_size`, `sky_threshold`). No `OrbConfig`, no flags that select between algorithms.
 3. **Parse at the boundary.** `Panorama.parse` and `__post_init__` checks are the only validation. Downstream trusts the types.
 4. **Heavy imports live in `load()`** (`moge`, weights). `import orb` and `Orb()` never touch CUDA or the network; `Orb.load()` / `Orb.unload()` move weights in and out of VRAM. The depth model is the only weight holder; the sky stage borrows it.
-5. **Unimplemented exports raise `ExportNotImplementedError`**, never a silent no-op (`mesh`, `hole_free` point cloud).
+5. **Unimplemented exports raise `ExportNotImplementedError`**, never a silent no-op (`mesh`). Failed image writes raise `ImageWriteError`.
 6. **One file, one thing; past ~150 LOC, split.** Exports and classes at the top, private helpers at the bottom.
 7. **Pure math is a function, state is a class.** Stages hold weights and buffers; `erp_directions`, `lsmr`, `mark_sky` are functions.
 

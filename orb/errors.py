@@ -32,6 +32,14 @@ class CudaRequiredError(OrbError):
 
 
 @dataclass(frozen=True, slots=True)
+class ImageWriteError(OrbError):
+    path: str
+
+    def __str__(self) -> str:
+        return f"could not write image {self.path}"
+
+
+@dataclass(frozen=True, slots=True)
 class SkyShellRequiredError(OrbError):
     kind: str
 

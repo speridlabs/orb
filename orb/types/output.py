@@ -1,18 +1,16 @@
 from __future__ import annotations
 
 import torch
-
 from dataclasses import dataclass, field
-
 from orb.types.erp import erp_directions
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class OrbOutput:
     rgb: torch.Tensor
-    distance: torch.Tensor
-    normal: torch.Tensor
     mask: torch.Tensor
+    normal: torch.Tensor
+    distance: torch.Tensor
     sky_mask: torch.Tensor
     meta: dict[str, object] = field(default_factory=dict)
 

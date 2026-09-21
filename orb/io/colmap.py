@@ -61,15 +61,17 @@ def write_images(path: Path, rig: Rig) -> None:
 
 
 def write_points(path: Path, points: torch.Tensor, colors: torch.Tensor) -> None:
-    xyz = points.reshape(-1, 3).double().cpu().numpy()
-    rgb = (colors.reshape(-1, 3).clamp(0, 1) * 255).round().to(torch.uint8).cpu().numpy()
-    layout = [("id", "<u8"), ("xyz", "<f8", 3), ("rgb", "u1", 3), ("error", "<f8"), ("track", "<u8")]
-    record = np.empty(len(xyz), dtype=layout)
-    record["id"] = np.arange(1, len(xyz) + 1)
-    record["xyz"], record["rgb"], record["error"], record["track"] = xyz, rgb, -1.0, 0
+    xyz = points.reshape(-1, 3).double().contiguous()
+    count, device = xyz.shape[0], xyz.device
+    ids = torch.arange(1, count + 1, dtype=torch.int64, device=device)[:, None]
+    rgb = (colors.reshape(-1, 3).clamp(0, 1) * 255).round().to(torch.uint8)
+    error = torch.full((count, 1), -1.0, dtype=torch.float64, device=device)
+    track = torch.zeros((count, 1), dtype=torch.int64, device=device)
+    columns = [ids.view(torch.uint8), xyz.view(torch.uint8), rgb, error.view(torch.uint8), track.view(torch.uint8)]
+    records = torch.cat(columns, dim=1).numpy(force=True)
     with path.open("wb") as handle:
-        handle.write(struct.pack("<Q", len(xyz)))
-        handle.write(record.tobytes())
+        handle.write(struct.pack("<Q", count))
+        handle.write(records)
 
 
 def rotation_to_quaternion(r: np.ndarray) -> tuple[float, float, float, float]:

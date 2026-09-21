@@ -67,7 +67,7 @@ Sky only (two light MoGe-3 passes on the panorama, ~0.3 s, no per-view depth):
 sky = model.sky_mask(pano)          # SkyMask: .mask (H, W) bool, .probability (H, W), .threshold
 ```
 
-`out.distance` is metric radial distance (metres along the ray), `inf` wherever there is no geometry. `out.mask` is where there is geometry, `out.sky_mask` where there is sky; `out.holes` (`~mask & ~sky_mask`) is what no view could predict. `out.points()` and `out.rays()` compute on demand. The model never places sky on a shell — that is the consumer's call (see `sky_shell` below).
+`out.distance` is metric radial distance (metres along the ray), `inf` wherever there is no geometry. `out.mask` is where there is geometry, `out.sky_mask` where there is sky; `out.holes` (`~mask & ~sky_mask`) is what no view could predict. `out.points()` and `out.rays()` compute on demand; `OrbOutput` is keyword-only. The model never places sky on a shell — that is the consumer's call (see `sky_shell` below).
 
 ### Save and export
 
@@ -87,7 +87,7 @@ results/room/
 └── colmap/0/cameras.bin  images.bin  points3D.bin          (export_to_colmap)
 ```
 
-Point-cloud kinds: `full`, `geometry`, `sky`, `full_no_edge`, `geometry_no_edge`. `hole_free` and `orb.io.export_mesh` raise `ExportNotImplementedError` for now.
+Point-cloud kinds: `full`, `geometry`, `sky`, `full_no_edge`, `geometry_no_edge`. `pointcloud` may also be a list of kinds — then each is written as `pointcloud_<kind>.ply`. `orb.io.export_mesh` raises `ExportNotImplementedError` for now.
 
 ### Compose your own
 

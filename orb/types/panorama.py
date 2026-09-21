@@ -7,7 +7,6 @@ import torch.nn.functional as F
 from PIL import Image
 from pathlib import Path
 from dataclasses import dataclass
-from torchvision.io import ImageReadMode, decode_jpeg, read_file
 
 from orb.errors import InvalidPanoramaError, UnsupportedInputError
 
@@ -66,11 +65,16 @@ def _to_rgb_tensor(source: object, device: torch.device) -> torch.Tensor:
 
 
 def _from_file(path: Path, device: torch.device) -> torch.Tensor:
-    if path.suffix.lower() in JPEG_SUFFIXES and device.type == "cuda":
-        decoded = decode_jpeg(read_file(str(path)), mode=ImageReadMode.RGB, device=device)
-        chw = decoded[0] if isinstance(decoded, list) else decoded
-        return chw.permute(1, 2, 0).float() / 255.0
+    if path.suffix.lower() in JPEG_SUFFIXES and device.type == "cuda": return _decode_jpeg_cuda(path, device)
     return _from_array(np.asarray(Image.open(path).convert("RGB")))
+
+
+def _decode_jpeg_cuda(path: Path, device: torch.device) -> torch.Tensor:
+    from torchvision.io import ImageReadMode, decode_jpeg, read_file
+
+    decoded = decode_jpeg(read_file(str(path)), mode=ImageReadMode.RGB, device=device)
+    chw = decoded[0] if isinstance(decoded, list) else decoded
+    return chw.permute(1, 2, 0).float() / 255.0
 
 
 def _from_array(array: np.ndarray) -> torch.Tensor:

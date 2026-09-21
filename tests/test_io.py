@@ -1,5 +1,7 @@
+import json
 import torch
 import pytest
+import numpy as np
 
 from pathlib import Path
 
@@ -21,7 +23,8 @@ def synthetic_output() -> OrbOutput:
     distance[20:22, 10:12] = float("inf")
     sky = torch.zeros(height, width, dtype=torch.bool)
     sky[:4] = True
-    return OrbOutput(torch.rand(height, width, 3), distance, rays, torch.isfinite(distance), sky)
+    rgb = torch.rand(height, width, 3)
+    return OrbOutput(rgb=rgb, distance=distance, normal=rays, mask=torch.isfinite(distance), sky_mask=sky)
 
 
 def test_masks_partition_the_panorama() -> None:
@@ -81,7 +84,34 @@ def test_colmap_writes_only_binaries(tmp_path: Path) -> None:
 
 def test_mesh_is_not_implemented(tmp_path: Path) -> None:
     with pytest.raises(ExportNotImplementedError): export_mesh(synthetic_output(), tmp_path)
-    with pytest.raises(ExportNotImplementedError): point_selection(synthetic_output(), "hole_free")
+
+
+def test_save_writes_one_ply_per_kind(tmp_path: Path) -> None:
+    out = synthetic_output()
+    root = save(out, tmp_path / "scene", views=ViewSet(count=0), pointcloud=["geometry", "sky", "full_no_edge"])
+    assert not (root / "pointcloud.ply").exists()
+    meta = json.loads((root / "meta.json").read_text())
+    files = {entry["kind"]: entry for entry in meta["pointclouds"]}
+    assert set(files) == {"geometry", "sky", "full_no_edge"}
+    assert all((root / entry["file"]).exists() for entry in files.values())
+    assert files["geometry"]["points"] == 28 * 64 - 4
+    assert files["sky"]["points"] == 4 * 64
+    assert (root / "pointcloud_sky.ply").stat().st_size > 4 * 64 * 27
+
+
+def test_ply_records_match_the_header(tmp_path: Path) -> None:
+    out = synthetic_output()
+    count = export_pointcloud(out, tmp_path / "g.ply", "geometry", budget=100)
+    data = (tmp_path / "g.ply").read_bytes()
+    header, body = data.split(b"end_header\n", 1)
+    assert count == 100
+    assert b"element vertex 100" in header
+    assert len(body) == 100 * (12 + 12 + 3)
+    record = np.frombuffer(body, dtype=np.uint8).reshape(100, 27)
+    radii = np.linalg.norm(record[:, :12].copy().view(np.float32), axis=1)
+    assert np.all(np.isclose(radii, 2.0, atol=1e-4) | np.isclose(radii, 6.0, atol=1e-4))
+    assert np.allclose(np.linalg.norm(record[:, 12:24].copy().view(np.float32), axis=1), 1.0, atol=1e-4)
+    assert record[:, 24:].max() <= 255
 
 
 def test_points_are_geometry_only() -> None:
