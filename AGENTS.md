@@ -12,11 +12,11 @@ orb/
 ├── stages/             # every block is Stage[In, Out](nn.Module) with load()/unload()
 │   ├── split/          # Panorama → Crops       icosphere-42 rig, gnomonic crops, ERP ray math
 │   ├── depth/          # Crops → Views          MoGe-3 ViT-L (3 refine steps, bf16 encoder, VRAM-adaptive batch)
-│   ├── sky/            # Panorama → SkyMask     MoGe-3 surface probability on the panorama (+ poles-rotated pass for the nadir cap), threshold 0.2, far shell
+│   ├── sky/            # Panorama → SkyMask     MoGe-3 surface probability on the panorama (+ poles-rotated pass for the nadir cap), threshold 0.2; mark.py marks sky/holes as inf
 │   ├── align/          # Views → Views          joint per-view log-scale (Huber IRLS) + crops↔ERP warp shared with fuse
 │   ├── fuse/           # Views → FusedDistance  gradient/Laplacian/fidelity + vertical-only normal rows, torch LSMR
-│   └── surface/        # FusedScene → OrbOutput upsample, sky shell, nadir smoothing, rays, points, normals
-├── io/                 # save(), export_to_colmap(), point clouds, perspective renders; mesh raises
+│   └── surface/        # FusedScene → OrbOutput nadir smoothing, sky-aware upsample, normals
+├── io/                 # save(), export_to_colmap(), point clouds, perspective renders, sky shell (sky_shell multiplier); mesh raises
 └── prefetch.py         # orb-prefetch: weights into the HF cache + first-run kernel compile
 evals/                  # results (*.json), KNOWLEDGE.md, helpers/ (benchmarks, GT eval, straightness, viewer manifest), competitors/
 scripts/                # repo maintenance (sort_imports.py)
@@ -34,7 +34,7 @@ Data flow: `Split → MoGe3 → (Sky) → ScaleAlign → Fusion → Surface`. `O
 4. **Heavy imports live in `load()`** (`moge`, weights). `import orb` and `Orb()` never touch CUDA or the network; `Orb.load()` / `Orb.unload()` move weights in and out of VRAM. The depth model is the only weight holder; the sky stage borrows it.
 5. **Unimplemented exports raise `ExportNotImplementedError`**, never a silent no-op (`mesh`, `hole_free` point cloud).
 6. **One file, one thing; past ~150 LOC, split.** Exports and classes at the top, private helpers at the bottom.
-7. **Pure math is a function, state is a class.** Stages hold weights and buffers; `erp_directions`, `lsmr`, `sky_shell` are functions.
+7. **Pure math is a function, state is a class.** Stages hold weights and buffers; `erp_directions`, `lsmr`, `mark_sky` are functions.
 
 ## Code style
 
@@ -58,7 +58,7 @@ Data flow: `Split → MoGe3 → (Sky) → ScaleAlign → Fusion → Surface`. `O
 
 - **MoGe-3 mask head is the sky detector.** Its output is "probability that a finite surface exists"; sky is `probability < 0.2` on a 1024×512 pass over the whole panorama. The ERP is degenerate at the poles and MoGe calls the smeared nadir floor "no surface", so the bottom cap (72°–80° below the horizon) takes its probability from a second pass on the panorama with the poles rotated to the horizon (`stages/sky/nadir.py`). Do not use the rotated pass elsewhere: MoGe only recognises painted/cartoon sky when it sits at the top of the image. It misses painted/hazy sky and sky behind windows (see INFO.md §5 for the comparison against EoMT/skyseg/MoGe-2 — EoMT was better there but costs 1.3 GB; the user chose MoGe-3).
 - **Verticals bow per view.** MoGe bends elongated verticals along the ray and no cross-view fusion can fix it (all views share the centre). The snapped normal rows in `stages/fuse/normals.py` are the lever (bend 1.53 % → 0.81 % on GT). They are **vertical-direction only** (v3, user decision 2026-09-15): the horizontal rows copied MoGe's noisy wall azimuth into the depth as stripes. Do not turn them into all-surface normals — it curves floors and stairs.
-- **Never clamp valid geometry to the sky radius.** `OrbOutput.distance` is `inf` on sky; the shell radius (3× the 0.999-quantile of geometry) is `out.sky_radius`, applied only at export (`io.shelled`, `out.points()`). Pixels invalid in every view or beyond 10× radius count as sky.
+- **The model never bakes a sky shell.** `OrbOutput.distance` is `inf` wherever there is no geometry (`~mask`); `sky_mask` says which of those are sky, the rest are holes. The shell is a consumer choice: `save()` / `export_pointcloud()` / `export_to_colmap()` take `sky_shell` (multiplier of the 0.999-quantile of geometry, default 3.0, `None` = no shell) and `io.sky_radius` / `io.with_sky` are the helpers. Geometry beyond 30× the far quantile is treated as sky by `mark_sky`; never clamp valid geometry.
 - **LSMR stops on `test1 <= rtol`** (`normr / normb`), as scipy does. Using the documented `t1` stops 5× too early.
 - **Float64 is 1/64 rate on consumer GPUs.** Row operations run in float32; only the 42×42 alignment solve is float64.
 - **Memory fallbacks must be adaptive, never a fixed cost.** Anything chunked for small cards (MoGe batch size, normal row bands) sizes itself from free VRAM at run time and runs in one shot on large GPUs. A constant chunk size that slows an H100 to fit an 8 GB laptop is a bug.

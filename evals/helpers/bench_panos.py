@@ -8,6 +8,7 @@ from pathlib import Path
 
 from orb import Orb
 
+from orb.io import sky_radius, with_sky
 from orb.io.image import write_depth_preview, write_float, write_mask, write_normal, write_rgb
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,6 +23,7 @@ def main() -> None:
     parser.add_argument("--max-size", type=int, default=4096)
     parser.add_argument("--fusion-size", type=int, default=2048)
     parser.add_argument("--sky-threshold", type=float, default=0.2)
+    parser.add_argument("--sky-shell", type=float, default=3.0)
     parser.add_argument("--scenes", nargs="*", default=None)
     args = parser.parse_args()
 
@@ -33,7 +35,8 @@ def main() -> None:
     load_s = time.perf_counter() - t0
     scenes: dict[str, dict[str, object]] = {}
     rows = {
-        "tag": args.tag, "max_size": args.max_size, "fusion_size": args.fusion_size, "load_s": round(load_s, 2),
+        "tag": args.tag, "max_size": args.max_size, "fusion_size": args.fusion_size, "sky_shell": args.sky_shell,
+        "load_s": round(load_s, 2),
         "scenes": scenes,
     }
     panos = sorted(p for p in PANOS.iterdir() if args.scenes is None or p.stem in args.scenes)
@@ -46,8 +49,9 @@ def main() -> None:
         scene = OUT / pano.stem
         for sub in ("depth_raw", "depth", "normal", "sky", "meta", "rgb"):
             (scene / sub).mkdir(parents=True, exist_ok=True)
-        write_float(scene / "depth_raw" / f"{args.tag}.tiff", out.distance)
-        write_depth_preview(scene / "depth" / f"{args.tag}.png", out.distance, out.geometry_mask)
+        radius = sky_radius(out, args.sky_shell)
+        write_float(scene / "depth_raw" / f"{args.tag}.tiff", with_sky(out, radius))
+        write_depth_preview(scene / "depth" / f"{args.tag}.png", out.distance, out.mask)
         write_normal(scene / "normal" / f"{args.tag}.png", out.normal)
         write_mask(scene / "sky" / f"{args.tag}.png", out.sky_mask)
         if not (scene / "rgb" / "input.png").exists(): write_rgb(scene / "rgb" / "input.png", out.rgb)
@@ -55,6 +59,8 @@ def main() -> None:
             "total_s": round(total, 2), "peak_vram_gb": round(torch.cuda.max_memory_allocated() / 1e9, 2),
             "rss_gb": round(process.memory_info().rss / 1e9, 2),
             "sky_pct": round(float(out.sky_mask.float().mean()) * 100, 2),
+            "hole_pct": round(float(out.holes.float().mean()) * 100, 3),
+            "sky_shell": args.sky_shell, "sky_radius_m": round(radius, 3),
             **out.meta,
         }
         (scene / "meta" / f"{args.tag}.json").write_text(json.dumps(record, indent=1, default=str))

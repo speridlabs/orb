@@ -32,6 +32,14 @@ class CudaRequiredError(OrbError):
 
 
 @dataclass(frozen=True, slots=True)
+class SkyShellRequiredError(OrbError):
+    kind: str
+
+    def __str__(self) -> str:
+        return f"point cloud kind '{self.kind}' places sky points and needs a sky_shell"
+
+
+@dataclass(frozen=True, slots=True)
 class ExportNotImplementedError(OrbError):
     name: str
 

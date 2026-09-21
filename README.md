@@ -8,7 +8,7 @@ Panorama in; metric distance, normals, points and a sky mask out.
 import orb
 
 model = orb.Orb().cuda()
-out = model("room.jpg")                 # OrbOutput: rgb, distance (inf on sky), normal, mask, sky_radius
+out = model("room.jpg")                 # OrbOutput: rgb, distance, normal, mask, sky_mask, meta
 
 orb.save(out, "results/room")           # pano maps + 12 perspective views + pointcloud.ply
 orb.export_to_colmap(out, "results/room")   # + colmap/0/{cameras,images,points3D}.bin
@@ -57,7 +57,7 @@ out = model(pano, max_size=4096, fusion_size=2048, sky_threshold=0.2)
 |---|---|---|
 | `max_size` | 4096 | panorama width fed to MoGe-3 — only ever downscales (crops follow: 512 px at 2048, 1024 px at ≥ 4096); output maps stay at the input resolution |
 | `fusion_size` | 2048 | width of the equirectangular solve grid (capped at the panorama width) |
-| `sky_threshold` | 0.2 | pixels with surface probability below it are sky and placed on a far shell |
+| `sky_threshold` | 0.2 | pixels with surface probability below it are sky |
 
 Input may be a path, `PIL.Image`, `numpy` array, `torch.Tensor` (HWC or CHW, 0–1 or 0–255) or an `orb.Panorama`; width must be twice the height.
 
@@ -67,19 +67,21 @@ Sky only (two light MoGe-3 passes on the panorama, ~0.3 s, no per-view depth):
 sky = model.sky_mask(pano)          # SkyMask: .mask (H, W) bool, .probability (H, W), .threshold
 ```
 
-`out.distance` is metric radial distance with `inf` on sky; `out.sky_mask` / `out.geometry_mask` derive from it, `out.points()` places sky on a sphere of `out.sky_radius` (or a radius you pass), `out.rays()` gives the unit directions.
+`out.distance` is metric radial distance (metres along the ray), `inf` wherever there is no geometry. `out.mask` is where there is geometry, `out.sky_mask` where there is sky; `out.holes` (`~mask & ~sky_mask`) is what no view could predict. `out.points()` and `out.rays()` compute on demand. The model never places sky on a shell — that is the consumer's call (see `sky_shell` below).
 
 ### Save and export
 
 ```python
 from orb.io import ViewSet
 
-orb.save(out, "results/room", views=ViewSet(count=12, fov_deg=100), pointcloud="geometry", budget=2_000_000)
+orb.save(out, "results/room", views=ViewSet(count=12, fov_deg=100), pointcloud="geometry", budget=2_000_000, sky_shell=3.0)
 ```
+
+`sky_shell` is a multiplier of the scene's far distance (0.999-quantile of geometry): sky pixels are placed at that radius in `pano_depth_with_sky.tiff`, the perspective depths and the `sky` / `full` point clouds. Pass `sky_shell=None` to keep sky at `inf` everywhere (kinds that place sky then raise `SkyShellRequiredError`). `orb.io.sky_radius(out, sky_shell)` gives the radius in metres, `orb.io.with_sky(out, radius)` the shelled map.
 
 ```
 results/room/
-├── pano.jpg  pano_depth.tiff  pano_depth.png  pano_normal.png  pano_sky.png  pano_mask.png  meta.json
+├── pano.jpg  pano_depth.tiff  pano_depth_with_sky.tiff  pano_depth.png  pano_normal.png  pano_sky.png  pano_mask.png  meta.json
 ├── images/000.jpg …   depths/000.tiff …   normals/000.png …   masks/000.png …
 ├── pointcloud.ply
 └── colmap/0/cameras.bin  images.bin  points3D.bin          (export_to_colmap)

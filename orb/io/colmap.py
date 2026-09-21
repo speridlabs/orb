@@ -7,7 +7,8 @@ import numpy as np
 from pathlib import Path
 
 from orb.io.render import ViewSet
-from orb.io.pointcloud import PointCloudKind, select_points
+from orb.io.shell import SKY_SHELL
+from orb.io.pointcloud import PointCloudKind, select_points, shelled_distance
 
 from orb.types.rig import Rig
 from orb.types.output import OrbOutput
@@ -21,6 +22,8 @@ def export_to_colmap(
     views: ViewSet | None = None,
     pointcloud: PointCloudKind = "geometry",
     budget: int | None = None,
+    *,
+    sky_shell: float | None = SKY_SHELL,
 ) -> Path:
     views = views or ViewSet()
     root = Path(path) / "colmap" / "0"
@@ -29,8 +32,9 @@ def export_to_colmap(
     size = views.resolve_size(out.width)
     write_cameras(root / "cameras.bin", rig, size)
     write_images(root / "images.bin", rig)
-    selection = select_points(out, pointcloud, budget)
-    write_points(root / "points3D.bin", out.points()[selection], out.rgb[selection])
+    distance = shelled_distance(out, pointcloud, sky_shell)
+    selection = select_points(out, pointcloud, budget, distance)
+    write_points(root / "points3D.bin", out.rays()[selection] * distance[selection][:, None], out.rgb[selection])
     return root
 
 

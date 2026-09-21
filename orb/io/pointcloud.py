@@ -7,7 +7,9 @@ import torch.nn.functional as F
 from pathlib import Path
 from typing import Literal
 
-from orb.errors import ExportNotImplementedError
+from orb.errors import ExportNotImplementedError, SkyShellRequiredError
+
+from orb.io.shell import SKY_SHELL, sky_radius, with_sky
 
 from orb.types.output import OrbOutput
 
@@ -15,18 +17,26 @@ PointCloudKind = Literal["full", "geometry", "sky", "full_no_edge", "geometry_no
 EDGE_RTOL = 0.1
 
 
-def point_selection(out: OrbOutput, kind: PointCloudKind) -> torch.Tensor:
+def point_selection(out: OrbOutput, kind: PointCloudKind, distance: torch.Tensor | None = None) -> torch.Tensor:
+    distance = out.distance if distance is None else distance
     match kind:
-        case "full": return out.mask
-        case "geometry": return out.geometry_mask
+        case "full": return out.mask | out.sky_mask
+        case "geometry": return out.mask
         case "sky": return out.sky_mask
-        case "full_no_edge": return out.mask & ~depth_edges(shelled(out))
-        case "geometry_no_edge": return out.geometry_mask & ~depth_edges(shelled(out))
+        case "full_no_edge": return (out.mask | out.sky_mask) & ~depth_edges(distance)
+        case "geometry_no_edge": return out.mask & ~depth_edges(distance)
         case "hole_free": raise ExportNotImplementedError("hole_free")
 
 
-def shelled(out: OrbOutput) -> torch.Tensor:
-    return torch.where(out.sky_mask, torch.full_like(out.distance, out.sky_radius), out.distance)
+def needs_sky(kind: PointCloudKind) -> bool:
+    return kind in ("full", "sky", "full_no_edge")
+
+
+def shelled_distance(out: OrbOutput, kind: PointCloudKind, sky_shell: float | None) -> torch.Tensor:
+    if sky_shell is None:
+        if needs_sky(kind): raise SkyShellRequiredError(kind)
+        return out.distance
+    return with_sky(out, sky_radius(out, sky_shell))
 
 
 def depth_edges(distance: torch.Tensor, rtol: float = EDGE_RTOL) -> torch.Tensor:
@@ -57,8 +67,10 @@ def write_ply(path: Path, points: torch.Tensor, colors: torch.Tensor, normals: t
     return len(xyz)
 
 
-def select_points(out: OrbOutput, kind: PointCloudKind, budget: int | None, seed: int = 0) -> torch.Tensor:
-    selection = point_selection(out, kind)
+def select_points(
+    out: OrbOutput, kind: PointCloudKind, budget: int | None, distance: torch.Tensor | None = None, seed: int = 0
+) -> torch.Tensor:
+    selection = point_selection(out, kind, distance)
     if budget is None or int(selection.sum()) <= budget: return selection
     index = torch.nonzero(selection.reshape(-1)).squeeze(1)
     generator = torch.Generator().manual_seed(seed)
@@ -68,6 +80,11 @@ def select_points(out: OrbOutput, kind: PointCloudKind, budget: int | None, seed
     return kept.reshape(selection.shape)
 
 
-def export_pointcloud(out: OrbOutput, path: Path, kind: PointCloudKind = "geometry", budget: int | None = None) -> int:
-    selection = select_points(out, kind, budget)
-    return write_ply(path, out.points()[selection], out.rgb[selection], out.normal[selection])
+def export_pointcloud(
+    out: OrbOutput, path: Path, kind: PointCloudKind = "geometry", budget: int | None = None, *,
+    sky_shell: float | None = SKY_SHELL,
+) -> int:
+    distance = shelled_distance(out, kind, sky_shell)
+    selection = select_points(out, kind, budget, distance)
+    points = out.rays()[selection] * distance[selection][:, None]
+    return write_ply(path, points, out.rgb[selection], out.normal[selection])

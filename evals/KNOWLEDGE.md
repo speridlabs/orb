@@ -302,12 +302,14 @@ intermediate numbers in `data/legacy/INFO.md` (untracked). This section is the d
 ### 13.1 Architecture and defaults
 
 `Orb()` (no config object) → `model(pano, max_size=4096, fusion_size=2048, sky_threshold=0.2)`
-→ `OrbOutput(rgb, distance, rays, points, normal, mask, sky_mask, meta)` at the input
-resolution. Stages, each an independently usable `Stage[In, Out]`:
+→ `OrbOutput(rgb, distance, normal, mask, sky_mask, meta)` at the input resolution
+(`distance` is `inf` wherever `~mask`; `sky_mask` ⊂ `~mask`, the rest are holes; `rays()` /
+`points()` computed on demand; the sky shell is an export argument, `sky_shell`, never baked
+into the model — 2026-09-21). Stages, each an independently usable `Stage[In, Out]`:
 `Split` (42 icosphere views @ 90°, crop = W·90/360 clamped 256..1024, gnomonic `grid_sample`)
 → `MoGe3` (ViT-L, 3 refine steps, bf16 encoder, VRAM-adaptive batch, cap 8)
 → `Sky` (§13.3) → `ScaleAlign` (joint per-view log-scale, Huber IRLS, float64 42×42 solve)
-→ `Fusion` (§13.2) → `Surface` (sky shell, nadir smoothing, points, normals).
+→ `Fusion` (§13.2) → `Surface` (marks sky/holes as `inf`, nadir smoothing, normals).
 `max_size` only downscales (bilinear — MoGe-3 loses accuracy on area-resampled input:
 GT aligned AbsRel 4.01 → 3.76 %). Everything else is a module constant.
 
