@@ -8,7 +8,7 @@ from pathlib import Path
 
 from orb.io.pointcloud import depth_edges, write_ply
 
-from orb.stages.split.gnomonic import erp_directions
+from orb.types.erp import erp_directions
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"

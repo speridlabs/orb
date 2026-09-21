@@ -4,7 +4,7 @@ import math
 import torch
 import torch.nn.functional as F
 
-from orb.stages.split.gnomonic import directions_to_erp_uv, erp_directions
+from orb.types.erp import directions_to_erp_uv, erp_directions
 
 NADIR_FULL_DEG = 80.0
 NADIR_START_DEG = 72.0

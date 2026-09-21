@@ -8,7 +8,7 @@ Panorama in; metric distance, normals, points and a sky mask out.
 import orb
 
 model = orb.Orb().cuda()
-out = model("room.jpg")                 # OrbOutput: rgb, distance, rays, points, normal, mask, sky_mask
+out = model("room.jpg")                 # OrbOutput: rgb, distance (inf on sky), normal, mask, sky_radius
 
 orb.save(out, "results/room")           # pano maps + 12 perspective views + pointcloud.ply
 orb.export_to_colmap(out, "results/room")   # + colmap/0/{cameras,images,points3D}.bin
@@ -66,6 +66,8 @@ Sky only (two light MoGe-3 passes on the panorama, ~0.3 s, no per-view depth):
 ```python
 sky = model.sky_mask(pano)          # SkyMask: .mask (H, W) bool, .probability (H, W), .threshold
 ```
+
+`out.distance` is metric radial distance with `inf` on sky; `out.sky_mask` / `out.geometry_mask` derive from it, `out.points()` places sky on a sphere of `out.sky_radius` (or a radius you pass), `out.rays()` gives the unit directions.
 
 ### Save and export
 

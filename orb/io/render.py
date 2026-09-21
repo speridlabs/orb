@@ -5,6 +5,8 @@ import torch.nn.functional as F
 
 from dataclasses import dataclass
 
+from orb.io.pointcloud import shelled
+
 from orb.stages.split.rig import icosphere_rig
 from orb.stages.split.gnomonic import erp_pixel_grids, pixel_centers, sample_panorama
 
@@ -40,7 +42,7 @@ def render_views(out: OrbOutput, views: ViewSet) -> tuple[Rig, list[RenderedView
     size = views.resolve_size(out.width)
     grids = erp_pixel_grids(rig, size, out.height, out.width)
     rgb = sample_panorama(out.rgb.permute(2, 0, 1), grids)
-    distance = _sample_nearest(out.distance[None], grids, out.width)
+    distance = _sample_nearest(shelled(out)[None], grids, out.width)
     normal = _sample_nearest(out.normal.permute(2, 0, 1), grids, out.width)
     mask = _sample_nearest(out.mask.float()[None], grids, out.width) > 0.5
     sky = _sample_nearest(out.sky_mask.float()[None], grids, out.width) > 0.5

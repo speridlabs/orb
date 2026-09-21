@@ -6,10 +6,10 @@ import torch.nn.functional as F
 from orb.stages.base import Stage
 from orb.stages.sky.shell import sky_shell
 from orb.stages.surface.pole import smooth_nadir
-from orb.stages.split.gnomonic import erp_directions
 
 from orb.types.output import OrbOutput
 from orb.types.views import FusedScene
+from orb.types.erp import erp_directions
 
 NORMAL_BYTES_PER_PIXEL = 3 * 4 * 12
 MIN_NORMAL_ROWS = 64
@@ -21,19 +21,19 @@ class Surface(Stage[FusedScene, OrbOutput]):
         panorama, fused, sky = x.panorama, x.fused, x.sky
         size = (panorama.height, panorama.width)
         sky_low = _resize_mask(sky.mask, fused.distance.shape)
-        bounded, sky_fused, radius = sky_shell(fused.distance, fused.valid, sky_low)
-        bounded = smooth_nadir(bounded)
+        marked, sky_fused, radius = sky_shell(fused.distance, fused.valid, sky_low)
+        geometry = torch.where(sky_fused, torch.full_like(marked, radius), marked)
+        geometry = smooth_nadir(geometry)
         sky_mask = _resize_mask(sky_fused, size)
-        distance = _upsample_geometry(bounded, ~sky_fused, sky_mask, radius, size)
+        distance = _upsample_geometry(geometry, ~sky_fused, sky_mask, size)
         mask = _resize_mask(fused.valid, size)
         rays = erp_directions(panorama.width, panorama.height, distance.device)
-        points = rays * distance[..., None]
-        normal = points_to_normals(points, mask, rays)
+        normal = points_to_normals(rays * torch.where(sky_mask, radius, distance)[..., None], mask, rays)
         meta: dict[str, object] = {
-            "fusion_size": tuple(fused.distance.shape), "sky_radius": round(radius, 3), "sky_threshold": sky.threshold,
+            "fusion_size": tuple(fused.distance.shape), "sky_threshold": sky.threshold,
             "lsmr_iterations": fused.iterations,
         }
-        return OrbOutput(panorama.rgb, distance, rays, points, normal, mask, sky_mask, meta)
+        return OrbOutput(panorama.rgb, distance, normal, mask, radius, meta)
 
 
 def points_to_normals(points: torch.Tensor, mask: torch.Tensor, rays: torch.Tensor) -> torch.Tensor:
@@ -60,14 +60,14 @@ def rows_that_fit(height: int, width: int, device: torch.device) -> int:
 
 
 def _upsample_geometry(
-    bounded: torch.Tensor, geometry: torch.Tensor, sky_full: torch.Tensor, radius: float, size: tuple[int, int]
+    bounded: torch.Tensor, geometry: torch.Tensor, sky_full: torch.Tensor, size: tuple[int, int]
 ) -> torch.Tensor:
     weight = geometry.float()[None, None]
     numerator = F.interpolate((bounded[None, None] * weight), size=size, mode="bilinear", align_corners=False)[0, 0]
     coverage = F.interpolate(weight, size=size, mode="bilinear", align_corners=False)[0, 0]
     plain = F.interpolate(bounded[None, None], size=size, mode="bilinear", align_corners=False)[0, 0]
     geometry_only = torch.where(coverage > 1e-3, numerator / coverage.clamp_min(1e-3), plain)
-    return torch.where(sky_full, torch.full_like(plain, radius), geometry_only)
+    return torch.where(sky_full, torch.full_like(plain, float("inf")), geometry_only)
 
 
 def _resize_mask(mask: torch.Tensor, size: tuple[int, ...]) -> torch.Tensor:

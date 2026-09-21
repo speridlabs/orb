@@ -3,10 +3,9 @@ from __future__ import annotations
 import torch
 import torch.nn.functional as F
 
-from orb.stages.split.gnomonic import erp_directions
-
 from orb.types.rig import Rig
 from orb.types.views import Views
+from orb.types.erp import erp_directions
 
 FRUSTUM_MARGIN = 0.25
 

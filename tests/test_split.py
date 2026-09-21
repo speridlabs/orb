@@ -1,9 +1,10 @@
 import torch
 
 from orb.stages.align.warp import project_views
-from orb.stages.split import Split, crop_size, erp_directions, icosphere_rig
+from orb.stages.split import Split, crop_size, icosphere_rig
 
 from orb.types import Panorama
+from orb.types import erp_directions
 
 
 def test_icosphere_rig_covers_the_sphere() -> None:

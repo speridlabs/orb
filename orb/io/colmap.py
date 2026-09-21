@@ -30,7 +30,7 @@ def export_to_colmap(
     write_cameras(root / "cameras.bin", rig, size)
     write_images(root / "images.bin", rig)
     selection = select_points(out, pointcloud, budget)
-    write_points(root / "points3D.bin", out.points[selection], out.rgb[selection])
+    write_points(root / "points3D.bin", out.points()[selection], out.rgb[selection])
     return root
 
 

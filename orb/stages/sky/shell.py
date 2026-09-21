@@ -14,8 +14,7 @@ def sky_shell(distance: torch.Tensor, valid: torch.Tensor, sky: torch.Tensor) ->
     geometry = valid & ~sky & torch.isfinite(distance) & (distance > 0)
     radius = shell_radius(distance, geometry)
     sky_out = sky | ~valid | ~torch.isfinite(distance) | (distance <= 0) | (distance > FAR_SKY_FACTOR * radius)
-    bounded = torch.where(sky_out, torch.full_like(distance, radius), distance)
-    return bounded, sky_out, radius
+    return torch.where(sky_out, torch.full_like(distance, float("inf")), distance), sky_out, radius
 
 
 def shell_radius(distance: torch.Tensor, geometry: torch.Tensor) -> float:

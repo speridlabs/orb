@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from orb.io.render import ViewSet, render_views
-from orb.io.pointcloud import PointCloudKind, export_pointcloud
+from orb.io.pointcloud import PointCloudKind, export_pointcloud, shelled
 from orb.io.image import write_depth_preview, write_float, write_mask, write_normal, write_rgb
 
 from orb.types.output import OrbOutput
@@ -22,12 +22,12 @@ def save(
     root.mkdir(parents=True, exist_ok=True)
     views = ViewSet() if views is None else views
     write_rgb(root / "pano.jpg", out.rgb)
-    write_float(root / "pano_depth.tiff", out.distance)
+    write_float(root / "pano_depth.tiff", shelled(out))
     write_depth_preview(root / "pano_depth.png", out.distance, out.geometry_mask)
     write_normal(root / "pano_normal.png", out.normal)
     write_mask(root / "pano_sky.png", out.sky_mask)
     write_mask(root / "pano_mask.png", out.mask)
-    meta = dict(out.meta)
+    meta = dict(out.meta, sky_radius=round(out.sky_radius, 3))
     if views.count > 0: meta["views"] = save_views(out, root, views)
     if pointcloud is not None:
         count = export_pointcloud(out, root / "pointcloud.ply", pointcloud, budget)

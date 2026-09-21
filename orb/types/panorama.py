@@ -13,7 +13,6 @@ from orb.errors import InvalidPanoramaError, UnsupportedInputError
 
 JPEG_SUFFIXES = {".jpg", ".jpeg"}
 
-
 @dataclass(frozen=True, slots=True)
 class Panorama:
     rgb: torch.Tensor

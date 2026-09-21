@@ -13,10 +13,11 @@ from orb.types import FusedScene
 def main(panorama: str, out: str = "results/orb") -> None:
     depth = MoGe3(refine_steps=1).cuda()
     split = Split(icosphere_rig(views=42, fov_deg=90.0))
+
     sky = Sky(depth)
+    surface = Surface()
     align = ScaleAlign()
     fuse = Fusion(use_normals=True)
-    surface = Surface()
 
     full = Panorama.parse(panorama, depth.device)
     work = full.limit(4096)

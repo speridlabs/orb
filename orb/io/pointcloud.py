@@ -20,9 +20,13 @@ def point_selection(out: OrbOutput, kind: PointCloudKind) -> torch.Tensor:
         case "full": return out.mask
         case "geometry": return out.geometry_mask
         case "sky": return out.sky_mask
-        case "full_no_edge": return out.mask & ~depth_edges(out.distance)
-        case "geometry_no_edge": return out.geometry_mask & ~depth_edges(out.distance)
+        case "full_no_edge": return out.mask & ~depth_edges(shelled(out))
+        case "geometry_no_edge": return out.geometry_mask & ~depth_edges(shelled(out))
         case "hole_free": raise ExportNotImplementedError("hole_free")
+
+
+def shelled(out: OrbOutput) -> torch.Tensor:
+    return torch.where(out.sky_mask, torch.full_like(out.distance, out.sky_radius), out.distance)
 
 
 def depth_edges(distance: torch.Tensor, rtol: float = EDGE_RTOL) -> torch.Tensor:
@@ -66,4 +70,4 @@ def select_points(out: OrbOutput, kind: PointCloudKind, budget: int | None, seed
 
 def export_pointcloud(out: OrbOutput, path: Path, kind: PointCloudKind = "geometry", budget: int | None = None) -> int:
     selection = select_points(out, kind, budget)
-    return write_ply(path, out.points[selection], out.rgb[selection], out.normal[selection])
+    return write_ply(path, out.points()[selection], out.rgb[selection], out.normal[selection])
