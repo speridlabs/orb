@@ -4,7 +4,7 @@ import torch
 
 from collections.abc import Callable
 
-MAX_BATCH = 16
+MAX_BATCH = 8
 VRAM_FRACTION = 0.6
 
 

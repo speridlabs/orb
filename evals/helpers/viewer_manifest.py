@@ -40,7 +40,7 @@ def main() -> None:
         if configs:
             scenes[scene_dir.name] = {"rgb": rel(scene_dir / "rgb" / "input.png"), "summary": None, "configs": configs}
         print(f"{scene_dir.name}: {len(configs)} configs")
-    (VIEWER / "manifest.json").write_text(json.dumps({"scenes": scenes}, indent=1))
+    (VIEWER / "manifest.json").write_text(json.dumps({"scenes": scenes}, indent=1, allow_nan=False))
     print(f"wrote {rel(VIEWER / 'manifest.json')} ({len(scenes)} scenes)")
 
 

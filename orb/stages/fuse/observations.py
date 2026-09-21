@@ -8,7 +8,8 @@ from orb.stages.align.warp import ErpWarp
 
 from orb.types.views import Views
 
-VIEW_CHUNK = 8
+VIEW_BYTES_PER_PIXEL = 4 * 4 * 12
+MIN_VIEW_CHUNK = 2
 
 
 @dataclass(slots=True)
@@ -36,8 +37,9 @@ def accumulate(views: Views, width: int, height: int, with_normals: bool) -> Obs
         valid=torch.zeros(height, width, dtype=torch.bool, device=views.device), dirs=warp.dirs,
     )
     normal_weight = z(height, width)
-    for start in range(0, len(views), VIEW_CHUNK):
-        index = slice(start, start + VIEW_CHUNK)
+    chunk = views_that_fit(len(views), width, height, views.device)
+    for start in range(0, len(views), chunk):
+        index = slice(start, start + chunk)
         log_d, valid, weight = warp.log_distance(index)
         acc.valid |= valid.any(0)
         _accumulate_derivatives(acc, log_d, weight)
@@ -52,6 +54,12 @@ def accumulate(views: Views, width: int, height: int, with_normals: bool) -> Obs
     unit_normal = mean_normal / (mean_normal.norm(dim=-1, keepdim=True) + 1e-8)
     acc.normal = torch.where((normal_weight > 0)[..., None], unit_normal, torch.zeros_like(mean_normal))
     return acc
+
+
+def views_that_fit(count: int, width: int, height: int, device: torch.device) -> int:
+    if device.type != "cuda": return count
+    free, _ = torch.cuda.mem_get_info(device)
+    return max(MIN_VIEW_CHUNK, min(count, int(free * 0.5) // (width * height * VIEW_BYTES_PER_PIXEL)))
 
 
 def _accumulate_derivatives(acc: Observations, log_d: torch.Tensor, weight: torch.Tensor) -> None:
