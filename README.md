@@ -50,18 +50,18 @@ url      = "https://download.pytorch.org/whl/cu130"
 ### Call options
 
 ```python
-out = model(pano, max_size=4096, fusion_size=2048, sky_threshold=0.2)
+out = model(pano, max_size=4096, fusion_size=4096, sky_threshold=0.2)
 ```
 
 | argument | default | effect |
 |---|---|---|
-| `max_size` | 4096 | panorama width fed to MoGe-3 — only ever downscales (crops follow: 512 px at 2048, 1024 px at ≥ 4096); output maps stay at the input resolution |
-| `fusion_size` | 2048 | width of the equirectangular solve grid (capped at the panorama width) |
+| `max_size` | 4096 | working panorama width — only ever downscales (90° crops are 1024 px at 4096; use `max_size=8192` with an 8192-wide input for 2048 px crops); output maps stay at the input resolution |
+| `fusion_size` | 4096 | width of the equirectangular solve grid (capped at the working panorama width) |
 | `sky_threshold` | 0.2 | pixels with surface probability below it are sky |
 
 Input may be a path, `PIL.Image`, `numpy` array, `torch.Tensor` (HWC or CHW, 0–1 or 0–255) or an `orb.Panorama`; width must be twice the height.
 
-Sky only (two light MoGe-3 passes on the panorama, ~0.3 s, no per-view depth):
+Sky only (two MoGe-3 passes on the panorama, no per-view depth):
 
 ```python
 sky = model.sky_mask(pano)          # SkyMask: .mask (H, W) bool, .probability (H, W), .threshold
