@@ -11,6 +11,8 @@ from orb import Orb
 from orb.io import sky_radius, with_sky
 from orb.io.image import write_depth_preview, write_float, write_mask, write_normal, write_rgb
 
+from orb.model import FUSION_SIZE, MAX_SIZE
+
 ROOT = Path(__file__).resolve().parents[2]
 PANOS = ROOT / "data" / "panos_4k"
 OUT = ROOT / "data" / "out"
@@ -20,8 +22,8 @@ RESULTS = ROOT / "data" / "results"
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tag", default="v1")
-    parser.add_argument("--max-size", type=int, default=4096)
-    parser.add_argument("--fusion-size", type=int, default=2048)
+    parser.add_argument("--max-size", type=int, default=MAX_SIZE)
+    parser.add_argument("--fusion-size", type=int, default=FUSION_SIZE)
     parser.add_argument("--sky-threshold", type=float, default=0.2)
     parser.add_argument("--sky-shell", type=float, default=3.0)
     parser.add_argument("--scenes", nargs="*", default=None)

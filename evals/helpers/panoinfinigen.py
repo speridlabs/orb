@@ -9,6 +9,8 @@ from evals.helpers.straightness import bend_metrics
 
 from orb import Orb
 
+from orb.model import FUSION_SIZE, MAX_SIZE
+
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = ROOT / "data" / "panoinfinigen" / "samples"
 RESULTS = ROOT / "data" / "panoinfinigen"
@@ -20,8 +22,8 @@ type Run = tuple[int, int, int]
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tag", default="v1")
-    parser.add_argument("--max-size", type=int, default=4096)
-    parser.add_argument("--fusion-size", type=int, default=2048)
+    parser.add_argument("--max-size", type=int, default=MAX_SIZE)
+    parser.add_argument("--fusion-size", type=int, default=FUSION_SIZE)
     parser.add_argument("--ids", nargs="*", default=None)
     args = parser.parse_args()
     model = Orb().cuda()

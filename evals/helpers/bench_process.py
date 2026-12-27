@@ -7,15 +7,15 @@ T0 = time.perf_counter()
 import psutil  # noqa: E402
 import torch  # noqa: E402
 
-import orb  # noqa: E402
+from orb.model import FUSION_SIZE, MAX_SIZE, Orb  # noqa: E402
 
 IMPORT_S = time.perf_counter() - T0
 
 
-def main(panorama: str, max_size: int = 2048, fusion_size: int = 1024) -> None:
+def main(panorama: str, max_size: int = MAX_SIZE, fusion_size: int = FUSION_SIZE) -> None:
     process = psutil.Process()
     t = time.perf_counter()
-    model = orb.Orb().cuda()
+    model = Orb().cuda()
     model.load()
     torch.cuda.synchronize()
     load_s = time.perf_counter() - t
@@ -33,6 +33,8 @@ def main(panorama: str, max_size: int = 2048, fusion_size: int = 1024) -> None:
         totals.append(time.perf_counter() - t)
         record[name] = {
             "total_s": round(totals[-1], 2), "timings_s": out.meta["timings_s"],
+            "input_size": out.meta["input_size"], "work_size": out.meta["work_size"],
+            "crop": out.meta["crop"], "fusion_size": out.meta["fusion_size"],
             "peak_vram_gb": round(torch.cuda.max_memory_allocated() / 1e9, 2),
             "rss_gb": round(process.memory_info().rss / 1e9, 2), "batch_size": out.meta["batch_size"],
         }
