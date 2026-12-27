@@ -19,7 +19,7 @@ from orb.types.views import FusedScene, SkyMask
 from orb.types.panorama import Panorama, PanoramaLike
 
 MAX_SIZE = 4096
-FUSION_SIZE = 2048
+FUSION_SIZE = 4096
 
 class Orb(Stage[PanoramaLike, OrbOutput]):
     def __init__(self, weights: str | Path = CHECKPOINT) -> None:
@@ -63,20 +63,23 @@ class Orb(Stage[PanoramaLike, OrbOutput]):
         work = panorama.limit(max_size)
         clock.tick("input")
         crops = self.split(work)
+        crop_size, view_count = crops.size, len(crops)
         clock.tick("split")
         views = self.depth(crops)
+        del crops
         clock.tick("depth")
         sky = self.sky(work, threshold=sky_threshold)
         clock.tick("sky")
         views = self.align(views)
         clock.tick("align")
         fused = self.fuse(views, width=min(fusion_size, work.width))
+        del views
         clock.tick("fusion")
         out = self.surface(FusedScene(panorama, fused, sky))
         clock.tick("surface")
         out.meta.update(
-            input_size=(panorama.height, panorama.width), work_size=(work.height, work.width), crop=crops.size,
-            views=len(crops), batch_size=self.depth.batch_size, timings_s=clock.timings,
+            input_size=(panorama.height, panorama.width), work_size=(work.height, work.width), crop=crop_size,
+            views=view_count, batch_size=self.depth.batch_size, timings_s=clock.timings,
         )
         return out
 
