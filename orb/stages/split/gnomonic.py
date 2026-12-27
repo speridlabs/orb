@@ -11,7 +11,7 @@ from orb.types.views import Crops
 from orb.types.panorama import Panorama
 from orb.types.erp import directions_to_erp_uv, pixel_centers
 
-CROP_MIN, CROP_MAX = 256, 1024
+CROP_MIN, CROP_MAX = 256, 2048
 
 
 class Split(Stage[Panorama, Crops]):

@@ -15,9 +15,12 @@ def test_icosphere_rig_covers_the_sphere() -> None:
 
 
 def test_crop_size_follows_fov_and_clamps() -> None:
-    assert crop_size(2048, 90.0) == 512
-    assert crop_size(8192, 90.0) == 1024
     assert crop_size(256, 90.0) == 256
+    assert crop_size(2048, 90.0) == 512
+    assert crop_size(4096, 90.0) == 1024
+    assert crop_size(4096, 120.0) == 1344
+    assert crop_size(8192, 90.0) == 2048
+    assert crop_size(12288, 90.0) == 2048
 
 
 def test_split_resamples_a_constant_panorama_exactly() -> None:
