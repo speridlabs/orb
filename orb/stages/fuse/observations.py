@@ -6,7 +6,9 @@ from dataclasses import dataclass
 
 from orb.stages.align.warp import ErpWarp
 
+from orb.types.rig import Rig
 from orb.types.views import Views
+from orb.types.erp import erp_directions
 
 VIEW_BYTES_PER_PIXEL = 4 * 4 * 12
 MIN_VIEW_CHUNK = 2
@@ -28,24 +30,28 @@ class Observations:
 
 
 def accumulate(views: Views, width: int, height: int, with_normals: bool) -> Observations:
-    warp = ErpWarp(views, width, height)
     z = lambda *shape: torch.zeros(shape, device=views.device)  # noqa: E731
     acc = Observations(
         gx=z(height, width), gy=z(height - 1, width), laplacian=z(height, width), fidelity=z(height, width),
         gx_weight=z(height, width), gy_weight=z(height - 1, width), laplacian_weight=z(height, width),
         fidelity_weight=z(height, width), normal=z(height, width, 3),
-        valid=torch.zeros(height, width, dtype=torch.bool, device=views.device), dirs=warp.dirs,
+        valid=torch.zeros(height, width, dtype=torch.bool, device=views.device),
+        dirs=erp_directions(width, height, views.device),
     )
     normal_weight = z(height, width)
     chunk = views_that_fit(len(views), width, height, views.device)
     for start in range(0, len(views), chunk):
         index = slice(start, start + chunk)
-        log_d, valid, weight = warp.log_distance(index)
+        rig = Rig(views.rig.extrinsics[index], views.rig.intrinsics[index], views.rig.fov_deg)
+        band = Views(views.distance[index], views.valid[index], views.normal[index], rig, views.panorama_size)
+        warp = ErpWarp(band, width, height, dirs=acc.dirs)
+        log_d, valid, weight = warp.log_distance(slice(None))
         acc.valid |= valid.any(0)
         _accumulate_derivatives(acc, log_d, weight)
         if with_normals:
-            acc.normal += (warp.normals(index) * weight[..., None]).sum(0)
+            acc.normal += (warp.normals(slice(None)) * weight[..., None]).sum(0)
             normal_weight += weight.sum(0)
+        del warp, log_d, valid, weight
     acc.gx = acc.gx / acc.gx_weight.clamp_min(1e-3)
     acc.gy = acc.gy / acc.gy_weight.clamp_min(1e-3)
     acc.laplacian = acc.laplacian / acc.laplacian_weight.clamp_min(1e-3)

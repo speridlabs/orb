@@ -33,10 +33,10 @@ def sample_crops(source: torch.Tensor, uv: torch.Tensor, mode: str) -> torch.Ten
 
 
 class ErpWarp:
-    def __init__(self, views: Views, width: int, height: int) -> None:
+    def __init__(self, views: Views, width: int, height: int, *, dirs: torch.Tensor | None = None) -> None:
         self.views = views
         self.width, self.height = width, height
-        self.dirs = erp_directions(width, height, views.device)
+        self.dirs = erp_directions(width, height, views.device) if dirs is None else dirs
         self.uv, self.in_view = project_views(self.dirs, views.rig)
 
     def log_distance(self, index: slice) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:

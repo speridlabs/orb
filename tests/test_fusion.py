@@ -1,10 +1,46 @@
 import torch
+import pytest
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spl
 
+from dataclasses import fields
+
+from orb.stages.align import warp
 from orb.stages.fuse.lsmr import lsmr
+from orb.stages.fuse import observations
+from orb.stages.split import icosphere_rig
 from orb.stages.fuse.operator import LeastSquares, gradient_x_block, gradient_y_block, laplacian_block
+
+from orb.types import Rig, Views
+
+
+@pytest.mark.parametrize("with_normals", [False, True])
+def test_fusion_chunks_before_projection(monkeypatch: pytest.MonkeyPatch, with_normals: bool) -> None:
+    rig = icosphere_rig(42)
+    generator = torch.Generator().manual_seed(0)
+    shape = (len(rig), 8, 8)
+    distance = 1 + torch.rand(shape, generator=generator)
+    valid = torch.rand(shape, generator=generator) > 0.3
+    normal = torch.randn(*shape, 3, generator=generator)
+    views = Views(distance, valid, normal, rig, (32, 16))
+    projected: list[int] = []
+    project = warp.project_views
+
+    def record_projection(dirs: torch.Tensor, rig: Rig) -> tuple[torch.Tensor, torch.Tensor]:
+        projected.append(len(rig))
+        return project(dirs, rig)
+
+    monkeypatch.setattr(warp, "project_views", record_projection)
+    full = observations.accumulate(views, 32, 16, with_normals)
+    assert projected == [42]
+    projected.clear()
+    monkeypatch.setattr(observations, "views_that_fit", lambda *_: 5)
+    chunked = observations.accumulate(views, 32, 16, with_normals)
+
+    assert projected == [5] * 8 + [2]
+    for field in fields(full):
+        assert torch.allclose(getattr(chunked, field.name), getattr(full, field.name), atol=1e-5), field.name
 
 
 def test_lsmr_matches_scipy() -> None:
