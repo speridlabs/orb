@@ -48,6 +48,7 @@ CONFIGS = {
     "final": "ours, current (v4): MoGe-3 (3 refine steps) on 42 crops, per-view scale alignment, fusion with "
              "vertical-only normal rows (w=10), sky = MoGe mask < 0.2 (upright ERP pass, nadir cap from a "
              "poles-rotated pass) + component filter",
+    "final_v5": "4K fusion, 2K sky passes and a 2K crop cap (1024 px crops at 4K working width)",
     "final_nonormals": "v2 WITHOUT any normal rows. Flat clean walls, but poles/door frames/torii bow more",
     "final_normals_smooth": "v2 with MoGe normals averaged over 31 px before the (x+y) normal rows",
     "moge3_s3_base": "MoGe-3 (3 refine steps) + plain HY-World fusion: no alignment, no normals, no fidelity. "

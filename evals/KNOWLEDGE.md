@@ -294,7 +294,7 @@ Full detail and numbers: `PLAN.md`. Tools: `bench/cache_views.py`, `bench/fuse_c
 
 ---
 
-## 13. Shipped pipeline (v4, 2026-09) — what is true now
+## 13. Shipped pipeline (v4, 2026-09)
 
 Package layout, contract and gotchas live in `/AGENTS.md`; per-decision history with all
 intermediate numbers in `data/legacy/INFO.md` (untracked). This section is the digest.
@@ -444,3 +444,24 @@ an H100 to fit 8 GB is a bug. Remaining cold-start item: ship `~/.triton/cache` 
 - Imports are pyramid-sorted by line length (`scripts/sort_imports.py --check`).
 - Experiments live in `data/experiments/*.py` and write viewer configs by hand; they never
   touch the package until the user picks a winner.
+
+## 14. Resolution comparison (final_v5, 2026-12-27)
+
+The working width still defaults to 4096. Fusion now defaults to 4096 or the working
+width if smaller. Both sky passes take at most 2048 × 1024. The 90° crops are 1024 at
+4K work and 2048 at 8K work (`max_size=8192`). Fusion projects views in memory-sized
+bands instead of projecting the full rig before batching.
+
+Warm medians on one H100 SXM, `69e5900` vs `final_v5`, including input but not file
+exports. Excluded the first scene (`blue`) in each process; repeated the 4K baseline
+after kernel autotuning. Numbers below compare identical inputs within each row.
+
+| Input / work | Scenes | Before | After | Peak allocated after |
+|---|---:|---:|---:|---:|
+| 4K / 4K | 8 | 4.26 s | 4.82 s | 13.75 GB |
+| 8K / 4K | 3 | 4.57 s | 5.22 s | 14.15 GB |
+| 8K / 8K | 3 | 5.07 s | 5.80 s | 18.41 GB |
+
+Across all 24 warm 4K viewer scenes, the new median was 5.11 s (3.93–6.29 s).
+On the paired 4K subset, median fusion rose from 0.68 to 1.21 s; median sky time
+stayed at 0.18 s. The viewer keeps `final` unchanged alongside `final_v5`.
