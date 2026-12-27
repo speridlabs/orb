@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 REFINE_STEPS = 3
 RESOLUTION_LEVEL = 9
-SKY_PASS_WIDTH = 1024
+SKY_PASS_WIDTH = 2048
 
 
 class MoGe3(Stage[Crops, Views]):
@@ -67,7 +67,9 @@ class MoGe3(Stage[Crops, Views]):
     def surface_probability(self, chw: torch.Tensor) -> torch.Tensor:
         model = self._loaded()
         height, width = chw.shape[-2:]
-        small = F.interpolate(chw[None], size=(SKY_PASS_WIDTH // 2, SKY_PASS_WIDTH), mode="area")
+        small = chw[None]
+        if width > SKY_PASS_WIDTH:
+            small = F.interpolate(small, size=(SKY_PASS_WIDTH // 2, SKY_PASS_WIDTH), mode="area")
         image = small.to(model.device, input_dtype(model))
         prob = model.forward(image, num_tokens=model.num_tokens_range[1], refine_steps=0)["mask"].float()
         prob = prob[:, 0] if prob.ndim == 4 else prob
